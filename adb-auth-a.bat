@@ -1,33 +1,58 @@
 @echo off
 setlocal enabledelayedexpansion
+rem ============================================================
+rem adb-auth-a.bat - 切换到认证模式 A（密钥认证，安全，推荐默认）
+rem
+rem TWRP 环境（状态 recovery）：
+rem   复用 _twrp_common 的检测/公钥推送，调用 twrp_auth.sh a：
+rem   保留 adb_keys 公钥、修正 640 system:shell + adb_keys_file 标签、
+rem   ro.adb.secure=1。TWRP 本身是 root，无需 su / Magisk。
+rem 系统环境（状态 device，已 root，装了 adb-mode.sh）：
+rem   走原有逻辑 su -c 'sh /data/adb/adb-mode.sh a'。
+rem ============================================================
+
+title 切换 ADB 认证模式 A
+
+echo [*] Switching adb auth mode --^> A  (key auth, default / safe)
+
 call "%~dp0_ensure_adb.bat"
 if errorlevel 1 (
     pause
     exit /b 1
 )
 
-echo [*] Switching adb auth mode --^> A  (key auth, default / safe)
-
-rem Pick the first authorized device (USB serial or WiFi IP:port)
-set DEV=
-for /f "skip=1 tokens=1,2" %%a in ('%ADB% devices 2^>nul') do (
-    if /i "%%b"=="device" if not defined DEV set DEV=%%a
-)
-if not defined DEV (
-    echo [!] No authorized adb device found. Connect USB or WiFi first.
+call "%~dp0_twrp_common.bat" :pick_device
+if errorlevel 1 (
     pause
     exit /b 1
 )
-echo [*] Using device: %DEV%
-%ADB% -s %DEV% shell "su -c 'sh /data/adb/adb-mode.sh a'"
+
+if /i "%TWRP_STATE%"=="recovery" (
+    echo [*] TWRP 环境：使用 twrp_auth.sh（无需 su）
+    call "%~dp0_twrp_common.bat" :check_decrypted
+    if errorlevel 1 (
+        pause
+        exit /b 1
+    )
+    call "%~dp0_twrp_common.bat" :push_helper
+    if errorlevel 1 (
+        pause
+        exit /b 1
+    )
+    %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh a"
+) else (
+    echo [*] 系统环境：调用设备端 adb-mode.sh（需 root）
+    %ADB% -s %TWRP_DEV% shell "su -c 'sh /data/adb/adb-mode.sh a'"
+)
+
 echo.
 echo [*] adbd is restarting, waiting 12s ...
 timeout /t 12 /nobreak >nul
 
-set IP=
-for /f "tokens=2" %%a in ('%ADB% -d shell ip -4 addr show wlan0 2^>nul ^| findstr inet') do set RAW=%%a
-for /f "tokens=1 delims=/" %%b in ("!RAW!") do set IP=%%b
-if not "!IP!"=="" (
+set "IP="
+for /f "tokens=2" %%a in ('%ADB% -s %TWRP_DEV% shell ip -4 addr show wlan0 2^>nul ^| findstr inet') do set "RAW=%%a"
+for /f "tokens=1 delims=/" %%b in ("!RAW!") do set "IP=%%b"
+if defined IP (
     %ADB% connect !IP!:5555 >nul 2>&1
     echo [*] Reconnected to !IP!:5555
 )

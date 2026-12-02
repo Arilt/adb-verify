@@ -2,3 +2,4 @@
 platform-tools/*
 __pycache__/*
 adb_auth_backups/*
+twrp_secret.json
