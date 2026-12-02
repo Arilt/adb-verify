@@ -10,30 +10,36 @@
 
 ```
 adb-verify/
-├─ README.md                 本说明文档
-├─ CHANGELOG.md              版本变更记录
-├─ adb_auth_mgr.py           核心 Python 工具（list / verify / add / export / remove）
-├─ adb-auth-mgr.bat          Python 工具的菜单式包装（双击即用）
-├─ twrp-bootstrap.bat        【TWRP】在 recovery 中启用 ADB 的一键引导（解密+写公钥+配置）
-├─ twrp_auth.sh              【TWRP】手机端认证/授权逻辑（install-key/a/b/config/status）
-├─ _twrp_common.bat          【内部】TWRP 公共逻辑（设备检测/密码获取/解密校验/推送）
-├─ _twrp_secret.ps1          【内部】密码读取辅助（读 json / 隐藏交互输入，纯 ASCII 兼容 PS 5.1）
-├─ twrp_secret.example.json  密码文件模板（复制为 twrp_secret.json 填写）
-├─ adb-auth-a.bat            切换到认证模式 A（TWRP/系统双环境，安全，推荐）
-├─ adb-auth-b.bat            切换到认证模式 B（TWRP/系统双环境，实验性，实测无效）
-├─ wifi-adb.bat              一键连接无线 adb（5555 端口）
-├─ cast.bat                  一键无线 adb + scrcpy 投屏
-├─ _ensure_adb.bat           【内部】adb 定位/自动下载的统一入口
-├─ _download_adb.ps1         【内部】下载并解压 Google platform-tools
-├─ .pub/                     示例公钥目录（可放待授权的 *.pub 文件）
-├─ platform-tools/           adb.exe、fastboot.exe、scrcpy.exe 等（可缺失，会自动补装）
-└─ adb_auth_backups/         写入授权前的自动备份目录（首次 add 后生成）
-
-（运行时生成，不随仓库分发）
-├─ twrp_secret.json          由 example 复制而来，存放 TWRP 解密密码（已被 git 忽略）
+├─ workflow.bat               ★ 一键完整工作流（TWRP救机→系统态固化→无线连接→投屏，双击即用）
+├─ README.md                  本说明文档
+├─ CHANGELOG.md               版本变更记录
+├─ lib/                       【内部辅助】被上层脚本调用，一般无需手动运行
+│  ├─ _ensure_adb.bat           adb 定位/自动下载的统一入口（platform-tools 落在项目根）
+│  ├─ _download_adb.ps1         下载并解压 Google platform-tools
+│  ├─ _twrp_common.bat          TWRP 公共逻辑（设备检测/密码获取/解密校验/推送）
+│  └─ _twrp_secret.ps1          密码读取辅助（读 json / 隐藏交互输入，纯 ASCII 兼容 PS 5.1）
+├─ scripts/
+│  ├─ twrp/                   【TWRP 阶段】手机停在 recovery 时使用
+│  │  ├─ twrp-bootstrap.bat       在 recovery 中启用 ADB 的一键引导（解密+写公钥+配置）
+│  │  ├─ twrp_auth.sh             手机端认证/授权逻辑（install-key/a/b/config/status）
+│  │  ├─ twrp_secret.example.json 密码文件模板（复制为 twrp_secret.json 填写）
+│  │  └─ twrp_secret.json         真实密码文件（运行时生成，已被 git 忽略）
+│  ├─ system/                 【系统阶段】手机已开机进系统时使用
+│  │  ├─ usb-mtp-adb.bat          USB 复合设备设为 mtp,adb 并固化（含开机脚本安装）
+│  │  ├─ 99-adb-auto.sh           Magisk 开机脚本（usb-mtp-adb.bat 自动安装到 service.d）
+│  │  ├─ adb-auth-a.bat           切换到认证模式 A（TWRP/系统双环境，安全，推荐）
+│  │  └─ adb-auth-b.bat           切换到认证模式 B（TWRP/系统双环境，实验性，实测无效）
+│  └─ tools/                  【日常工具】连接、投屏与授权管理
+│     ├─ adb_auth_mgr.py          核心 Python 工具（list / verify / add / export / remove）
+│     ├─ adb-auth-mgr.bat         Python 工具的菜单式包装（双击即用）
+│     ├─ wifi-adb.bat             一键连接无线 adb（5555 端口）
+│     └─ cast.bat                 一键无线 adb + scrcpy 投屏
+├─ .pub/                      示例公钥目录（可放待授权的 *.pub 文件）
+├─ platform-tools/            adb.exe、fastboot.exe、scrcpy.exe 等（可缺失，会自动补装到根目录）
+└─ adb_auth_backups/          写入授权前的自动备份目录（首次 add 后生成）
 ```
 
-说明：`.gitignore` 默认忽略 `platform-tools/*`、`.pub/*`、`__pycache__/*`、`twrp_secret.json`，因此通过 Git 分发时这些目录/文件不会随仓库传输——这正是脚本内置 adb 自动下载、以及密码文件不落库的原因。
+说明：`.gitignore` 默认忽略 `platform-tools/*`、`.pub/*`、`__pycache__/*`、`twrp_secret.json`（任意层级），因此通过 Git 分发时这些目录/文件不会随仓库传输——这正是脚本内置 adb 自动下载、以及密码文件不落库的原因。
 
 ---
 
@@ -48,29 +54,46 @@ adb-verify/
 | 设备权限 | **必须已 root**（写入 `/data/misc/adb/adb_keys` 需要 `su`）。仅 `list`/`verify`/`export` 不需要 root |
 | 使用前提 | 仅在你**本人合法拥有或已获授权**的设备上使用 |
 
-### 2.2 三步上手（系统已能进、adb 已连通）
+### 2.2 一键完整工作流（推荐）
+
+**双击根目录 `workflow.bat`**，自动按顺序执行六个阶段：
+
+| 阶段 | 动作 | 调用脚本 |
+|---|---|---|
+| 1/6 | TWRP 引导（解密+写公钥+usb config+模式A） | `scripts\twrp\twrp-bootstrap.bat` |
+| 2/6 | 自动重启进系统并轮询等待 adb 就绪 | （内置） |
+| 3/6 | USB 固化 mtp,adb + 安装开机脚本 | `scripts\system\usb-mtp-adb.bat` |
+| 4/6 | 认证固化模式 A | `scripts\system\adb-auth-a.bat` |
+| 5/6 | 连接无线 adb 5555 | `scripts\tools\wifi-adb.bat` |
+| 6/6 | scrcpy 投屏（Y/N 询问） | `scripts\tools\cast.bat` |
+
+- 设备**已在系统态**时，阶段 1/2 自动跳过，从阶段 3 开始，可重复执行。
+- 密码处理与 `twrp-bootstrap.bat` 相同（`scripts\twrp\twrp_secret.json` / 运行时隐藏输入）。
+- 任一阶段失败即中止并提示排查方向。
+
+### 2.3 分步使用（系统已能进、adb 已连通）
 
 ```bat
 rem 1) 查看设备是否连上（脚本会自动确保 adb 可用）
-wifi-adb.bat
+scripts\tools\wifi-adb.bat
 
 rem 2) 用菜单工具把本机公钥写入设备（永久免确认授权）
-adb-auth-mgr.bat
+scripts\tools\adb-auth-mgr.bat
 
 rem 3) 投屏操作
-cast.bat
+scripts\tools\cast.bat
 ```
 
-### 2.3 若手机停在 TWRP / 黑屏、尚未建立 ADB 通道
+### 2.4 若手机停在 TWRP / 黑屏、尚未建立 ADB 通道
 
-先用 TWRP 引导脚本解密并打开 ADB（详见第五节）：
+先运行 TWRP 引导脚本解密并打开 ADB（详见第五节）：
 
 ```bat
-rem 方式一：密码写进 twrp_secret.json，直接运行
-twrp-bootstrap.bat
+rem 方式一：密码写进 scripts\twrp\twrp_secret.json，直接运行
+scripts\twrp\twrp-bootstrap.bat
 
 rem 方式二：命令行即时传入密码（注意会留在命令行历史中）
-twrp-bootstrap.bat 222222
+scripts\twrp\twrp-bootstrap.bat 222222
 ```
 
 ---
@@ -81,7 +104,13 @@ twrp-bootstrap.bat 222222
 python adb_auth_mgr.py [--serial 设备序列号] add 公钥文件路径 [--comment 备注名称] [--dry-run]
 ```
 
-### 参数说明
+| 优先级 | 来源 | 说明 |
+|---|---|---|
+| 1 | 环境变量 `ADB_BIN` | 可指向 `adb.exe` 文件，也可指向其所在目录；用于手动覆盖 |
+| 2 | 项目根目录 `platform-tools\adb.exe` | 随包分发的版本，优先使用 |
+| 3 | 系统 `PATH` 中的 `adb` | 检测系统是否已安装（`where adb`） |
+| 4 | 旧路径 `F:\platform-tools\adb.exe` | 兼容原始开发环境 |
+| 5 | **自动下载** | 以上都没有时，下载 Google 官方 platform-tools 到项目根目录 |
 
 | 参数 | 是否必填 | 位置 | 说明 |
 |---|---|---|---|
@@ -91,7 +120,16 @@ python adb_auth_mgr.py [--serial 设备序列号] add 公钥文件路径 [--comm
 | `--comment 备注` | 否 | 公钥路径之后 | 给这条授权起个名字，便于日后识别（如电脑名、使用者）。**不填则自动使用公钥文件自带的注释** |
 | `--dry-run` | 否 | 命令末尾 | 只演示、不写设备。用于先预览将写入的内容和完整流程 |
 
-### 怎么获取公钥文件
+- **bat 脚本**：调用 `_download_adb.ps1`，从
+  `https://dl.google.com/android/repository/platform-tools-latest-windows.zip`
+  下载并解压；Windows 的 platform-tools 包在 x86_64 与 ARM64 Windows（后者经 x64 模拟）上均可运行。
+- **Python 工具**：`adb_auth_mgr.py` 按当前系统自动选择包：
+  - Windows → `platform-tools-latest-windows.zip`
+  - Linux → `platform-tools-latest-linux.zip`
+  - macOS → `platform-tools-latest-darwin.zip`
+  下载后解压到项目根目录 `platform-tools\` 并赋予可执行权限。
+- **下载失败**：脚本打印明确错误（含失败原因、手动下载地址、目标目录），并以非 0 退出码结束；不会静默失败。
+  手动补救：下载对应 zip，把里面的 `platform-tools` 文件夹放到本目录，或设置 `ADB_BIN` 指向已有的 adb。
 
 - **授权自己这台电脑**：直接用 `C:\Users\<用户名>\.android\adbkey.pub`
 - **授权别人的电脑**：让对方把他的 `%USERPROFILE%\.android\adbkey.pub` 发给你，用那个文件执行 `add`
@@ -101,7 +139,21 @@ python adb_auth_mgr.py [--serial 设备序列号] add 公钥文件路径 [--comm
 
 ## 四、常用命令示例
 
-**1）最简用法 —— 授权本机（备注取自公钥文件自带注释）：**
+### 4.0 `workflow.bat` —— ★ 一键完整工作流（根目录入口）
+
+**功能**：把六个阶段串成一次执行：TWRP 引导 → 重启进系统并等待 → USB 固化（mtp,adb + 开机脚本）→ 认证固化模式 A → 无线 adb 连接 → 可选投屏。自动探测设备状态：已在系统态则跳过阶段 1/2 从阶段 3 开始，可重复执行。
+
+**使用命令**：双击运行，或 `workflow.bat`（无参数）。
+
+**依赖**：见各阶段对应脚本（第四节其余小节）；阶段 1 需 TWRP 密码（`scripts\twrp\twrp_secret.json` 或运行时输入），阶段 3/4 需系统态 root。
+
+**注意事项**：子脚本以 `WF_NOPAUSE` 模式串联，中途不逐个暂停；任一阶段失败立即中止并提示排查方向。若阶段 2 等待超时（5 分钟），按提示单独重跑阶段 3~5 对应脚本即可。
+
+### 4.1 `adb_auth_mgr.py` —— 核心授权管理工具
+
+**功能**：管理设备已信任的 adb 主机公钥。
+
+**通用格式**：
 
 ```bat
 python adb_auth_mgr.py add "C:\Users\Gocsen\.android\adbkey.pub"
@@ -381,6 +433,32 @@ if errorlevel 1 exit /b 1
 
 ---
 
+### 4.11 `usb-mtp-adb.bat` —— 【系统态】USB 复合设备设为 mtp,adb 并固化
+
+**功能**：在**系统运行态**（设备状态 `device`）+ Magisk root 下，把 USB 复合设备设置为 `mtp,adb`（文件传输与 adb 并存），并安装 Magisk 开机脚本固化，重启后自动兜底。
+
+**实现方式**（与 2026-11-10 22:17 实测成功的写法一致）：
+
+```sh
+su -c 'setprop persist.sys.usb.config mtp,adb; setprop sys.usb.config mtp,adb'
+```
+
+- `persist.sys.usb.config`：持久声明，开机后由 init 读取；
+- `sys.usb.config`：运行期属性，触发 USB **立即**重配置，无需重启。
+
+**主要流程**：定位 adb → 挑选系统态设备 → root 检查（`su -c id`）→ 打印改前属性 → 双属性写入 → 等待 4 秒 → 校验 `sys.usb.state` 含 `adb`、`persist` 回读为 `mtp,adb` → 推送 `99-adb-auto.sh` 到 `/data/adb/service.d/`（`chmod 755`、`chown root:root`、`sh -n` 语法校验）→ 打印改后属性与设备列表。
+
+**使用命令**：`usb-mtp-adb.bat`（无参数）。
+
+**依赖**：系统已启动、已 root（Magisk，需在弹窗中授权 shell）。
+
+**注意事项**：
+- **不适用于 TWRP（状态 `recovery`）**：TWRP 的精简 init 没有 `su`，且 `setprop persist.*` 不落盘（详见第五节与常见问题）。TWRP 场景请用 `twrp-bootstrap.bat`。
+- 配套的 `99-adb-auto.sh` 为 Magisk `late_start service` 脚本，开机后自动：**恢复 `adb_keys` 公钥**（MIUI 每次开机重建 `adb_keys` 会冲掉手写公钥，公钥源为手机上的 `/data/adb/adb_pubkey.txt`；恢复后重启 adbd）→ 补 `adb_enabled=1`（绕过 MIUI 开机不挂 ADB 的拦截）→ `sys.usb.config` 缺 `adb` 时兜底写入 `mtp,adb` → `service.adb.tcp.port=5555` 并按需重启 adbd（无线 adb 常驻）。
+- 改动 `sys.usb.config` 时 USB 会瞬间重配置，adb 可能短暂掉线后自动恢复；若掉线未恢复，重新插拔 USB 即可。
+
+---
+
 ## 五、TWRP 启用 ADB：适用范围、前提与完整流程
 
 本节说明"在 TWRP 中启用 ADB"方案的复用方式。该方案已由 `twrp-bootstrap.bat` + `twrp_auth.sh` 沉淀为可复用脚本。
@@ -423,7 +501,7 @@ _ensure_adb（定位/下载 adb）
 优先级从高到低：
 
 1. **命令行参数**：`twrp-bootstrap.bat <密码>`——即时，但会留在命令行历史，适合临时使用。
-2. **`twrp_secret.json`**：复制 `twrp_secret.example.json` 为 `twrp_secret.json`，填写 `password` 字段。该文件已被 `.gitignore` 忽略，不会随仓库分发。
+2. **`twrp_secret.json`**：复制 `scripts\twrp\twrp_secret.example.json` 为同目录 `twrp_secret.json`，填写 `password` 字段。该文件已被 `.gitignore` 忽略（任意层级），不会随仓库分发。
 3. **交互输入**：运行时由 PowerShell 隐藏回显输入（PS 不可用时退回明文 `set /p`）。
 
 均无密码时，脚本打印明确的三种提供方式并退出，不会猜密码、不会静默失败。

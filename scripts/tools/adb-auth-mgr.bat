@@ -3,6 +3,12 @@ chcp 65001 >nul
 setlocal enabledelayedexpansion
 title ADB 信任主机授权管理工具
 
+call "%~dp0..\..\lib\_ensure_adb.bat"
+if errorlevel 1 (
+    if not defined WF_NOPAUSE pause
+    exit /b 1
+)
+
 :menu
 cls
 echo ============================================================
@@ -30,14 +36,14 @@ goto menu
 :do_list
 python "%~dp0adb_auth_mgr.py" list
 echo.
-pause
+if not defined WF_NOPAUSE pause
 goto menu
 
 :do_verify
 set /p PUB= 请输入公钥文件路径（可直接拖入文件）:
 python "%~dp0adb_auth_mgr.py" verify "%PUB%"
 echo.
-pause
+if not defined WF_NOPAUSE pause
 goto menu
 
 :do_add
@@ -49,7 +55,7 @@ if "%CMD%"=="" (
     python "%~dp0adb_auth_mgr.py" add "%PUB%" --comment "%CMD%"
 )
 echo.
-pause
+if not defined WF_NOPAUSE pause
 goto menu
 
 :do_export
@@ -57,7 +63,7 @@ set /p OUT= 输出文件路径（回车用默认）:
 if "%OUT%"=="" set OUT=%~dp0adb_trusted_keys_export.txt
 python "%~dp0adb_auth_mgr.py" export "%OUT%"
 echo.
-pause
+if not defined WF_NOPAUSE pause
 goto menu
 
 :do_remove
@@ -65,5 +71,5 @@ echo   警告：移除后对应主机将失去免确认授权。
 set /p IDX= 请输入序号或指纹前缀:
 python "%~dp0adb_auth_mgr.py" remove "%IDX%"
 echo.
-pause
+if not defined WF_NOPAUSE pause
 goto menu

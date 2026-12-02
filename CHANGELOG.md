@@ -15,14 +15,21 @@
   - `_twrp_secret.ps1`：密码读取辅助（读 json / `[Console]::ReadKey` 隐藏输入），纯 ASCII 以兼容 PowerShell 5.1。
   - `twrp_secret.example.json`：密码文件模板；真实文件 `twrp_secret.json` 已加入 `.gitignore`。
 - **密码不硬编码**：来源优先级为 命令行参数 → `twrp_secret.json` → 隐藏交互输入 → 明文兜底；失败时给出明确提示。
+- **USB mtp,adb 固化脚本**（2026-11-10 22:17 实测方案的沉淀）：
+  - `usb-mtp-adb.bat`：系统态 + Magisk root 下，`su -c` 同时写 `persist.sys.usb.config` 与 `sys.usb.config` 为 `mtp,adb`（持久声明 + USB 立即重配置），带改前/改后属性打印与逐项校验；明确拒绝 TWRP 环境（TWRP 无 `su`、`setprop persist.*` 不落盘）。
+  - `99-adb-auto.sh`：11月10日 写入手机的 Magisk 开机脚本项目副本（boot_completed 后补 `adb_enabled=1`、兜底 `mtp,adb`、5555 无线 adb 常驻），由 `usb-mtp-adb.bat` 自动安装到 `/data/adb/service.d/` 并做 `sh -n` 语法校验。
 
 ### Changed
 
 - `adb-auth-a.bat` / `adb-auth-b.bat` 改造为 **TWRP / 系统双环境**：状态 `recovery` 走 `twrp_auth.sh`（适配 TWRP 命令与路径），状态 `device` 保留原有 `su -c adb-mode.sh` 逻辑；调用方式与项目其他脚本一致。
+- **目录结构重组**：脚本按阶段分类到子文件夹 —— `lib\`（内部辅助：`_ensure_adb.bat`、`_download_adb.ps1`、`_twrp_common.bat`、`_twrp_secret.ps1`）、`scripts\twrp\`（bootstrap/手机端认证/密码文件）、`scripts\system\`（usb-mtp-adb/99-adb-auto/认证A·B）、`scripts\tools\`（Python 授权工具/菜单包装/wifi-adb/cast）。所有跨文件引用路径已同步修正，`platform-tools\`、`adb_auth_backups\`、`.pub\` 仍在项目根。
+- `workflow.bat`（新增根目录入口）：一键完成「TWRP 引导 → 重启等待 → USB 固化 → 认证固化 → 无线连接 → 可选投屏」六阶段；设备已在系统态时自动跳过前两阶段，可重复执行。子脚本增加 `WF_NOPAUSE` 守卫，串联执行时不逐个暂停。
+- `adb_auth_mgr.py` 的 `platform-tools` / `adb_auth_backups` 路径改为定位到项目根（随目录重组）。
 - `README.md` 扩充为九章，新增第五节「TWRP 启用 ADB」完整方案，并在 5.6 节提供分辨率基础修改命令（仅供手动参考）。
 
 ### Fixed
 
+- **重启后 `unauthorized`**：`usb-mtp-adb.bat` 曾把 11月10日 初版（不含公钥恢复）的 `99-adb-auto.sh` 覆盖到手机，导致 MIUI 开机重建 `adb_keys` 后无脚本补回公钥、未解锁时无法点授权弹窗 → `unauthorized`。已恢复 `adb_keys`（640 system:shell + `adb_keys_file` 标签），并在 `99-adb-auto.sh` 顶部补回步骤 0：开机后从 `/data/adb/adb_pubkey.txt` 自动恢复公钥并重启 adbd。
 - 内联 PowerShell 命令中的圆括号会干扰 cmd 的 `for /f` 解析 —— 已抽出独立 `_twrp_secret.ps1`，密码经临时文件回传。
 - Windows PowerShell 5.1 按 ANSI 读取无 BOM 的 UTF-8 导致中文注释乱码、引号解析失败 —— `_twrp_secret.ps1` 改为纯 ASCII。
 
@@ -41,7 +48,7 @@
 
 ### Changed
 
-- 5 个 bat 脚本移除硬编码 `F:\XiaoMi\...`，统一改为 `call "%~dp0_ensure_adb.bat"`。
+- 5 个 bat 脚本移除硬编码 `F:\...`，统一改为 `call "%~dp0_ensure_adb.bat"`。
 - `cast.bat` 的 scrcpy 改为同目录引用并检测文件是否存在。
 - `README.md` 重写为全项目文档（每个脚本的功能、命令、参数、依赖、注意事项，以及 adb 机制与 FAQ）。
 - `.gitignore` 增加忽略项。

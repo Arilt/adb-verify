@@ -70,7 +70,8 @@ if not "%~1"=="" (
 )
 
 rem --- 2) twrp_secret.json ---
-set "SECRET_FILE=%~dp0twrp_secret.json"
+set "TWRP_DIR=%~dp0..\scripts\twrp"
+set "SECRET_FILE=%TWRP_DIR%\twrp_secret.json"
 if exist "%SECRET_FILE%" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_twrp_secret.ps1" -Path "%SECRET_FILE%" -Out "%PWD_TMP%" >nul 2>&1
     if not errorlevel 1 if exist "%PWD_TMP%" (
@@ -155,7 +156,8 @@ if not defined PUB_SRC (
 )
 
 %ADB% -s %TWRP_DEV% shell "mkdir -p /data/local/tmp" >nul 2>&1
-%ADB% -s %TWRP_DEV% push "%~dp0twrp_auth.sh" /data/local/tmp/twrp_auth.sh
+set "TWRP_DIR=%~dp0..\scripts\twrp"
+%ADB% -s %TWRP_DEV% push "%TWRP_DIR%\twrp_auth.sh" /data/local/tmp/twrp_auth.sh
 if errorlevel 1 (
     echo [ERROR] push twrp_auth.sh 失败。
     exit /b 1

@@ -37,12 +37,16 @@ from datetime import datetime
 
 # ---------- 基础配置 ----------
 _HERE = os.path.dirname(os.path.abspath(__file__))
-# 默认使用脚本同目录下的 platform-tools；可用 ADB_BIN 环境变量覆盖
-ADB = os.environ.get("ADB_BIN", os.path.join(_HERE, "platform-tools", "adb.exe"))
+# 项目根目录（scripts/tools/ 向上两级），platform-tools 与备份目录都在根下
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
+ADB_NAME = "adb.exe" if os.name == "nt" else "adb"
+LOCAL_ADB = os.path.join(_ROOT, "platform-tools", ADB_NAME)
+# ADB kept for backward compatibility / external override; actual calls use resolve_adb().
+ADB = os.environ.get("ADB_BIN", LOCAL_ADB)
 KEYS_PATH = "/data/misc/adb/adb_keys"                 # 永久授权（明文文本）
 TEMP_KEYS_PATH = "/data/misc/adb/adb_temp_keys.xml"   # 临时授权（ABX 二进制 XML）
 PERSIST_PUB = "/data/adb/adb_pubkey.txt"              # Magisk 开机脚本的公钥源（若存在则同步）
-BACKUP_DIR = os.path.join(_HERE, "adb_auth_backups")
+BACKUP_DIR = os.path.join(_ROOT, "adb_auth_backups")
 
 # 修复 Windows 终端中文输出
 try:
@@ -56,6 +60,94 @@ except Exception:
 def die(msg, code=1):
     print("[ERROR] " + msg)
     sys.exit(code)
+
+
+_RESOLVED_ADB = None
+
+
+def _download_platform_tools():
+    """Download Google platform-tools for the current OS into ./platform-tools.
+    Returns the adb executable path on success, None on failure.
+    """
+    import platform
+    import urllib.request
+    import zipfile
+
+    os_key = {"windows": "windows", "linux": "linux", "darwin": "darwin"}.get(
+        platform.system().lower())
+    if not os_key:
+        print("[ERROR] Unsupported OS for adb auto-download: %s" % platform.system())
+        return None
+
+    url = "https://dl.google.com/android/repository/platform-tools-latest-%s.zip" % os_key
+    dest = os.path.join(_ROOT, "platform-tools")
+    tmp = tempfile.mkdtemp(prefix="adb-verify-")
+    try:
+        print("[*] adb not found. Downloading platform-tools for %s ..." % os_key)
+        print("[*] URL: %s" % url)
+        zpath = os.path.join(tmp, "platform-tools.zip")
+        with urllib.request.urlopen(url, timeout=300) as resp, open(zpath, "wb") as out:
+            shutil.copyfileobj(resp, out)
+        if os.path.getsize(zpath) < 100000:
+            raise RuntimeError("downloaded file too small (likely an error page)")
+        print("[*] Extracting ...")
+        with zipfile.ZipFile(zpath) as zf:
+            zf.extractall(tmp)
+        src = os.path.join(tmp, "platform-tools")
+        exe = os.path.join(src, ADB_NAME)
+        if not os.path.isfile(exe):
+            raise RuntimeError("adb executable not found in archive")
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        shutil.copytree(src, dest)
+        installed = os.path.join(dest, ADB_NAME)
+        if os.name != "nt":
+            os.chmod(installed, 0o755)
+        print("[OK] adb installed at: %s" % installed)
+        return installed
+    except Exception as exc:
+        print("[ERROR] adb auto-download failed: %s" % exc)
+        print("[ERROR] Manual download: %s" % url)
+        print("[ERROR] Extract the 'platform-tools' folder into: %s" % dest)
+        print("[ERROR] Or set ADB_BIN to the full path of adb and retry.")
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def resolve_adb():
+    """Locate adb; download platform-tools automatically when missing."""
+    global _RESOLVED_ADB
+    if _RESOLVED_ADB:
+        return _RESOLVED_ADB
+
+    # 1) explicit override via ADB_BIN (file or directory)
+    env = os.environ.get("ADB_BIN")
+    if env:
+        if os.path.isfile(env):
+            _RESOLVED_ADB = env
+        elif os.path.isfile(os.path.join(env, ADB_NAME)):
+            _RESOLVED_ADB = os.path.join(env, ADB_NAME)
+    # 2) bundled copy next to this script (preferred for distribution)
+    if not _RESOLVED_ADB and os.path.isfile(LOCAL_ADB):
+        _RESOLVED_ADB = LOCAL_ADB
+    # 3) adb on the system PATH
+    if not _RESOLVED_ADB:
+        found = shutil.which("adb")
+        if found:
+            _RESOLVED_ADB = found
+    # 4) legacy development path (original author's machine)
+    if not _RESOLVED_ADB and os.name == "nt":
+        legacy = r"F:\platform-tools\adb.exe"
+        if os.path.isfile(legacy):
+            _RESOLVED_ADB = legacy
+    # 5) last resort: auto-download
+    if not _RESOLVED_ADB:
+        _RESOLVED_ADB = _download_platform_tools()
+    if not _RESOLVED_ADB:
+        die("adb is unavailable and auto-download failed. "
+            "Install platform-tools manually or set ADB_BIN.")
+    return _RESOLVED_ADB
 
 
 def run_adb(argv, capture=True):
