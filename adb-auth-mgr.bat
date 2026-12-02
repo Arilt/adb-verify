@@ -3,12 +3,6 @@ chcp 65001 >nul
 setlocal enabledelayedexpansion
 title ADB 信任主机授权管理工具
 
-call "%~dp0_ensure_adb.bat"
-if errorlevel 1 (
-    pause
-    exit /b 1
-)
-
 :menu
 cls
 echo ============================================================
