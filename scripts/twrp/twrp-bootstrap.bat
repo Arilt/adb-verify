@@ -26,23 +26,23 @@ echo  TWRP ADB Bootstrap
 echo ============================================================
 
 rem --- 1) adb ---
-call "%~dp0_ensure_adb.bat"
+call "%~dp0..\..\lib\_ensure_adb.bat"
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
 rem --- 2) 设备 ---
-call "%~dp0_twrp_common.bat" :pick_device
+call "%~dp0..\..\lib\_twrp_common.bat" :pick_device
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
 rem --- 3) 密码（第 1 个命令行参数透传给 :get_password） ---
-call "%~dp0_twrp_common.bat" :get_password "%~1"
+call "%~dp0..\..\lib\_twrp_common.bat" :get_password "%~1"
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
@@ -52,7 +52,7 @@ echo [*] 正在解密 data（twrp decrypt）...
 %ADB% -s %TWRP_DEV% shell twrp decrypt %TWRP_PASS%
 echo.
 echo [*] 校验解密状态...
-call "%~dp0_twrp_common.bat" :check_decrypted
+call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
 if errorlevel 1 (
     echo.
     echo [ERROR] 解密失败。常见原因：
@@ -60,16 +60,16 @@ if errorlevel 1 (
     echo [ERROR]   - 多用户：用户 10 / 分身空间可能与主用户密码不同
     echo [ERROR]   - TWRP 版本对 FBE 支持不佳
     echo [i] 可重跑本脚本并换一个密码；或用 adb shell sh /data/local/tmp/twrp_auth.sh status 观察。
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
 rem --- 5) push 辅助脚本与公钥 ---
 echo.
 echo [*] 推送认证辅助脚本与本机公钥...
-call "%~dp0_twrp_common.bat" :push_helper
+call "%~dp0..\..\lib\_twrp_common.bat" :push_helper
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
@@ -104,4 +104,4 @@ echo.
 echo [i] 若你的电脑公钥已写入，重启进系统后应可免弹窗连接。
 echo [i] 若需要切换认证模式：adb-auth-a.bat / adb-auth-b.bat
 echo [i] 分辨率属硬件问题，本脚本不处理；如需基础修改命令见 README。
-pause
+if not defined WF_NOPAUSE pause

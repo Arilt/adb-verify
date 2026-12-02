@@ -29,28 +29,28 @@ if errorlevel 2 goto :eof
 
 echo [*] Switching adb auth mode --^> B  (auth bypass attempt)
 
-call "%~dp0_ensure_adb.bat"
+call "%~dp0..\..\lib\_ensure_adb.bat"
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
-call "%~dp0_twrp_common.bat" :pick_device
+call "%~dp0..\..\lib\_twrp_common.bat" :pick_device
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
 if /i "%TWRP_STATE%"=="recovery" (
     echo [*] TWRP 环境：使用 twrp_auth.sh（无需 su）
-    call "%~dp0_twrp_common.bat" :check_decrypted
+    call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
     if errorlevel 1 (
-        pause
+        if not defined WF_NOPAUSE pause
         exit /b 1
     )
-    call "%~dp0_twrp_common.bat" :push_helper
+    call "%~dp0..\..\lib\_twrp_common.bat" :push_helper
     if errorlevel 1 (
-        pause
+        if not defined WF_NOPAUSE pause
         exit /b 1
     )
     %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh b"
@@ -75,4 +75,4 @@ echo.
 %ADB% devices
 echo.
 echo [i] To go back to the safe mode, run adb-auth-a.bat
-pause
+if not defined WF_NOPAUSE pause

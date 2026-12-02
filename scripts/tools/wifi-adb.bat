@@ -1,8 +1,8 @@
 @echo off
 setlocal enabledelayedexpansion
-call "%~dp0_ensure_adb.bat"
+call "%~dp0..\..\lib\_ensure_adb.bat"
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 set PORT=5555
@@ -15,7 +15,7 @@ if "%IP%"=="" (
     if "!RAW!"=="" (
         echo [!] No IP found. Make sure USB is connected and phone is on WiFi.
         echo     Or run: wifi-adb.bat 192.168.1.100
-        pause
+        if not defined WF_NOPAUSE pause
         exit /b 1
     )
     for /f "tokens=1 delims=/" %%b in ("!RAW!") do set IP=%%b
@@ -28,4 +28,4 @@ echo.
 %ADB% devices
 echo.
 echo [i] Done. If you see "%IP%:%PORT%   device", wireless adb is ready.
-pause
+if not defined WF_NOPAUSE pause

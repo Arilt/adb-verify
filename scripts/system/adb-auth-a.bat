@@ -15,28 +15,28 @@ title 切换 ADB 认证模式 A
 
 echo [*] Switching adb auth mode --^> A  (key auth, default / safe)
 
-call "%~dp0_ensure_adb.bat"
+call "%~dp0..\..\lib\_ensure_adb.bat"
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
-call "%~dp0_twrp_common.bat" :pick_device
+call "%~dp0..\..\lib\_twrp_common.bat" :pick_device
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
 if /i "%TWRP_STATE%"=="recovery" (
     echo [*] TWRP 环境：使用 twrp_auth.sh（无需 su）
-    call "%~dp0_twrp_common.bat" :check_decrypted
+    call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
     if errorlevel 1 (
-        pause
+        if not defined WF_NOPAUSE pause
         exit /b 1
     )
-    call "%~dp0_twrp_common.bat" :push_helper
+    call "%~dp0..\..\lib\_twrp_common.bat" :push_helper
     if errorlevel 1 (
-        pause
+        if not defined WF_NOPAUSE pause
         exit /b 1
     )
     %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh a"
@@ -62,4 +62,4 @@ echo.
 echo.
 echo [i] Mode A active: only PCs whose key is in adb_keys can connect.
 echo [i] No confirmation dialog needed for authorized PCs.
-pause
+if not defined WF_NOPAUSE pause

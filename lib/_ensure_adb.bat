@@ -30,8 +30,8 @@ if defined ADB_BIN (
 if defined ADB goto :adb_found
 
 rem --- 2) Bundled copy next to this script (preferred for distribution) ---
-if exist "%~dp0platform-tools\adb.exe" (
-    set "ADB=%~dp0platform-tools\adb.exe"
+if exist "%~dp0..\platform-tools\adb.exe" (
+    set "ADB=%~dp0..\platform-tools\adb.exe"
     goto :adb_found
 )
 
@@ -42,29 +42,29 @@ for /f "delims=" %%a in ('where adb 2^>nul') do (
 if defined ADB goto :adb_found
 
 rem --- 4) Legacy hard-coded location (original development environment) --
-if exist "F:\XiaoMi\platform-tools\adb.exe" (
-    set "ADB=F:\XiaoMi\platform-tools\adb.exe"
+if exist "F:\platform-tools\adb.exe" (
+    set "ADB=F:\platform-tools\adb.exe"
     goto :adb_found
 )
 
 rem --- 5) Nothing found: download platform-tools for Windows -------------
 echo [*] adb not found. Trying to download Android platform-tools ...
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_download_adb.ps1" -OutDir "%~dp0platform-tools"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_download_adb.ps1" -OutDir "%~dp0..\platform-tools"
 if errorlevel 1 (
     echo.
     echo [ERROR] adb is required but auto-download failed.
     echo [ERROR] Download manually:
     echo [ERROR]   https://dl.google.com/android/repository/platform-tools-latest-windows.zip
     echo [ERROR] Extract the "platform-tools" folder to:
-    echo [ERROR]   %~dp0platform-tools
+    echo [ERROR]   %~dp0..\platform-tools
     echo [ERROR] Or set ADB_BIN to the full path of adb.exe and retry.
     exit /b 1
 )
-if not exist "%~dp0platform-tools\adb.exe" (
+if not exist "%~dp0..\platform-tools\adb.exe" (
     echo [ERROR] Download reported success but adb.exe is missing.
     exit /b 1
 )
-set "ADB=%~dp0platform-tools\adb.exe"
+set "ADB=%~dp0..\platform-tools\adb.exe"
 
 :adb_found
 echo [i] Using adb: %ADB%

@@ -1,16 +1,16 @@
 @echo off
 setlocal enabledelayedexpansion
-call "%~dp0_ensure_adb.bat"
+call "%~dp0..\..\lib\_ensure_adb.bat"
 if errorlevel 1 (
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
-set "SCRCPY=%~dp0platform-tools\scrcpy.exe"
+set "SCRCPY=%~dp0..\..\platform-tools\scrcpy.exe"
 if not exist "%SCRCPY%" (
     echo [!] scrcpy.exe not found at: %SCRCPY%
     echo     scrcpy is NOT part of the adb auto-download.
     echo     Please copy scrcpy.exe plus its DLLs into the platform-tools folder.
-    pause
+    if not defined WF_NOPAUSE pause
     exit /b 1
 )
 set PORT=5555
@@ -23,7 +23,7 @@ if "%IP%"=="" (
     if "!RAW!"=="" (
         echo [!] No IP found. Make sure USB is connected and phone is on WiFi.
         echo     Or run: cast.bat 192.168.1.100
-        pause
+        if not defined WF_NOPAUSE pause
         exit /b 1
     )
     for /f "tokens=1 delims=/" %%b in ("!RAW!") do set IP=%%b
