@@ -3,6 +3,7 @@
 本文件记录本项目所有重要变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+- **重启进系统后 USB 调试未开启（开机兜底死锁）**：`99-adb-auto.sh`（补 `adb_enabled=1`、USB 补 adb、5555、公钥恢复）原依赖阶段 3（系统态 adb 可用后 `usb-mtp-adb.bat`）安装；一旦某次开机 adb 未起来，脚本装不上，adb 永远起不来，形成死锁。修复：`twrp_auth.sh` 新增 `install-autoboot` 子命令——TWRP 自身 root 且 data 解密后 `/data/adb` 可写，在 TWRP 阶段直接安装开机脚本（`sh -n` 语法校验、检查 Magisk 存在、追加本机公钥到 `/data/adb/adb_pubkey.txt`）；`twrp-bootstrap.bat` 与 `adb-auth-a.bat` 在模式 A 后执行它，`usb-mtp-adb.bat` 阶段保留为幂等重装。同时 `:push_helper` 对 `99-adb-auto.sh` 也做 push 前 LF 化（与 twrp_auth.sh 相同防线）。`99-adb-auto.sh` 的 USB 逻辑改为**无条件纠正** `persist.sys.usb.config=mtp,adb`（旧逻辑在落盘值被 TWRP resetprop 污染成仅 `adb` 时会跳过纠正）。`status` 新增 Magisk / 开机脚本 / persist 落盘值诊断行。
 - **双用户手机解密校验前置中止**：`twrp-bootstrap.bat` 原流程为"主用户 decrypt → :check_decrypted 硬校验 → 询问第二用户"。双用户手机在 TWRP 里常报"用户 0 成功、用户 10 失败、Data 分区已成功解密"，但目录级校验判未解密并 `exit /b 1`，导致**在询问第二用户之前就中止**（`workflow.bat` 阶段 1 同样受影响）。修复：将 `:check_user2` 检测/询问/跳过**前移**到校验之前；校验失败且检测到双用户时，改为询问"是否仍继续写入公钥等后续步骤"（默认 Y），单用户仍按原样报错中止。README.md 流程与说明同步更新。校验失败后的"是否继续"询问不依赖第二用户检测结果，避免 `/data` 视图不可读导致检测不到第二用户时仍被硬中止。
 
 > 当前工作区，尚未提交。

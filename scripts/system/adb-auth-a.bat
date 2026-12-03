@@ -47,6 +47,7 @@ if /i "%TWRP_STATE%"=="recovery" (
         exit /b 1
     )
     %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh a"
+    %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh install-autoboot"
 ) else (
     echo [*] 系统环境：调用设备端 adb-mode.sh（需 root）
     %ADB% -s %TWRP_DEV% shell "su -c 'sh /data/adb/adb-mode.sh a'"

@@ -111,6 +111,10 @@ echo [*] 切换认证模式 A ...
 %ADB% -s %TWRP_DEV% shell "sh %SH% a"
 
 echo.
+echo [*] 安装开机兜底脚本到 Magisk service.d（不依赖系统态 adb）...
+%ADB% -s %TWRP_DEV% shell "sh %SH% install-autoboot"
+
+echo.
 echo [*] 状态校验：
 %ADB% -s %TWRP_DEV% shell "sh %SH% status"
 
