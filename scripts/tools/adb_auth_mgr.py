@@ -30,7 +30,6 @@ import base64
 import hashlib
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,14 +37,16 @@ from datetime import datetime
 
 # ---------- 基础配置 ----------
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# 项目根目录（scripts/tools/ 向上两级），platform-tools 与备份目录都在根下
+_ROOT = os.path.dirname(os.path.dirname(_HERE))
 ADB_NAME = "adb.exe" if os.name == "nt" else "adb"
-LOCAL_ADB = os.path.join(_HERE, "platform-tools", ADB_NAME)
+LOCAL_ADB = os.path.join(_ROOT, "platform-tools", ADB_NAME)
 # ADB kept for backward compatibility / external override; actual calls use resolve_adb().
 ADB = os.environ.get("ADB_BIN", LOCAL_ADB)
 KEYS_PATH = "/data/misc/adb/adb_keys"                 # 永久授权（明文文本）
 TEMP_KEYS_PATH = "/data/misc/adb/adb_temp_keys.xml"   # 临时授权（ABX 二进制 XML）
 PERSIST_PUB = "/data/adb/adb_pubkey.txt"              # Magisk 开机脚本的公钥源（若存在则同步）
-BACKUP_DIR = os.path.join(_HERE, "adb_auth_backups")
+BACKUP_DIR = os.path.join(_ROOT, "adb_auth_backups")
 
 # 修复 Windows 终端中文输出
 try:
@@ -79,7 +80,7 @@ def _download_platform_tools():
         return None
 
     url = "https://dl.google.com/android/repository/platform-tools-latest-%s.zip" % os_key
-    dest = os.path.join(_HERE, "platform-tools")
+    dest = os.path.join(_ROOT, "platform-tools")
     tmp = tempfile.mkdtemp(prefix="adb-verify-")
     try:
         print("[*] adb not found. Downloading platform-tools for %s ..." % os_key)
@@ -137,7 +138,7 @@ def resolve_adb():
             _RESOLVED_ADB = found
     # 4) legacy development path (original author's machine)
     if not _RESOLVED_ADB and os.name == "nt":
-        legacy = r"F:\XiaoMi\platform-tools\adb.exe"
+        legacy = r"F:\platform-tools\adb.exe"
         if os.path.isfile(legacy):
             _RESOLVED_ADB = legacy
     # 5) last resort: auto-download
@@ -150,16 +151,15 @@ def resolve_adb():
 
 
 def run_adb(argv, capture=True):
-    """调用 adb，参数以列表传递，避免 shell 引号问题；缺失时自动下载。"""
-    adb = resolve_adb()
-    cmd = [adb] + list(argv)
+    """调用 adb.exe，参数以列表传递，避免 shell 引号问题。"""
+    cmd = [ADB] + list(argv)
     try:
         if capture:
             return subprocess.run(cmd, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE)
         return subprocess.run(cmd)
     except FileNotFoundError:
-        die("找不到 adb：%s（可用 ADB_BIN 环境变量覆盖）" % adb)
+        die("找不到 adb.exe：%s（可用 ADB_BIN 环境变量覆盖）" % ADB)
 
 
 def pick_device(requested=None):
