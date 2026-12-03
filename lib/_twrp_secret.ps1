@@ -1,10 +1,12 @@
 <#
 _twrp_secret.ps1 - Password reader helper called by _twrp_common.bat.
 Usage:
-  powershell -File _twrp_secret.ps1 -Path <twrp_secret.json> -Out <tmpfile>
+  powershell -File _twrp_secret.ps1 -Path <json> -Field <password|password2> -Out <tmp>
   powershell -File _twrp_secret.ps1 -Prompt -Out <tmpfile>
 
--Path   : read the "password" field from a json file
+-Path   : json file holding decrypt passwords
+-Field  : field to read, "password" (default) or "password2"
+          (second user / user 10). Missing field -> no value -> exit 1.
 -Prompt : read hidden console input char by char ([Console]::ReadKey,
           immune to stdin redirection)
 -Out    : write the password to this file (UTF-8 no BOM) so the bat can
@@ -16,6 +18,7 @@ NOTE: keep this file ASCII-only for Windows PowerShell 5.1 compatibility.
 #>
 param(
     [string]$Path = "",
+    [string]$Field = "password",
     [switch]$Prompt,
     [string]$Out = ""
 )
@@ -26,8 +29,9 @@ $value = ""
 if ($Path -and (Test-Path -LiteralPath $Path)) {
     try {
         $j = Get-Content -Raw -Encoding UTF8 -LiteralPath $Path | ConvertFrom-Json
-        if ($j.PSObject.Properties.Name -contains "password") {
-            $value = [string]$j.password
+        if ($j.PSObject.Properties.Name -contains $Field) {
+            $v = $j.$Field
+            if ($null -ne $v) { $value = [string]$v }
         }
     } catch {
         $value = ""

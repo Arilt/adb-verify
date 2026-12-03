@@ -40,6 +40,13 @@ if errorlevel 1 (
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
+if not defined TWRP_DEV (
+    echo [ERROR] 目标设备编号为空，已中止。
+    echo [ERROR] 请在手机上完成 adb 授权，或重启进 TWRP 并开启 Enable ADB。
+    %ADB% devices
+    if not defined WF_NOPAUSE pause
+    exit /b 1
+)
 
 if /i "%TWRP_STATE%"=="recovery" (
     echo [*] TWRP 环境：使用 twrp_auth.sh（无需 su）

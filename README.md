@@ -22,7 +22,7 @@ adb-verify/
 │  ├─ twrp/                   【TWRP 阶段】手机停在 recovery 时使用
 │  │  ├─ twrp-bootstrap.bat       在 recovery 中启用 ADB 的一键引导（解密+写公钥+配置）
 │  │  ├─ twrp_auth.sh             手机端认证/授权逻辑（install-key/a/b/config/status）
-│  │  ├─ twrp_secret.example.json 密码文件模板（复制为 twrp_secret.json 填写）
+│  │  ├─ twrp_secret.example.json 密码模板（password 主用户 / password2 第二用户）
 │  │  └─ twrp_secret.json         真实密码文件（运行时生成，已被 git 忽略）
 │  ├─ system/                 【系统阶段】手机已开机进系统时使用
 │  │  ├─ usb-mtp-adb.bat          USB 复合设备设为 mtp,adb 并固化（含开机脚本安装）
@@ -371,11 +371,18 @@ rem 此后 %ADB% 即为 adb.exe 的完整路径
 **使用命令**：
 
 ```bat
-twrp-bootstrap.bat                 rem 密码来自 twrp_secret.json 或交互输入
-twrp-bootstrap.bat 222222          rem 命令行即时传入密码（会留在命令行历史中）
+twrp-bootstrap.bat                 rem 两个密码均来自 twrp_secret.json 或交互输入
+twrp-bootstrap.bat 222222          rem 第1参数=主用户密码（会留在命令行历史中）
+twrp-bootstrap.bat 222222 333333   rem 第1参数=主用户，第2参数=第二用户(用户10)密码
 ```
 
-**参数**：可选的第 1 个参数为 TWRP 解密密码；不传则按 `twrp_secret.json` → 交互输入顺序获取。
+**参数**：
+| 参数 | 说明 |
+|---|---|
+| 第 1 个 | 主用户（用户 0）解密密码；不传则按 `twrp_secret.json` → 交互输入获取 |
+| 第 2 个 | 第二用户（用户 10 / 分身）解密密码；仅在确认解锁第二用户时用到，不传则读 `password2` 或交互输入 |
+
+**第二用户处理**：主用户解密成功后，脚本检测是否存在第二用户（`/data/system/users/10.xml` 或 `/data/user/10`）。若存在，会先询问"是否需要解锁第二用户"：回答 `Y` 才用第二密码执行 `twrp decrypt`，回答 `N`（默认）则跳过、继续后续流程。第二用户密码与主用户不同。
 
 **环境变量**：
 | 变量 | 说明 |
@@ -387,7 +394,9 @@ twrp-bootstrap.bat 222222          rem 命令行即时传入密码（会留在�
 **注意事项**：
 - 解密是**会话级**的：每次重启进 TWRP 都要重跑。
 - 密码**不硬编码**：来源优先级为 命令行参数 > `twrp_secret.json` > 隐藏式交互输入；详见第五节。
-- 失败时给出明确原因（密码错误、多用户密码不同、通道 offline 等），不会静默。
+- 双重密码分别取 `json` 的 `password` / `password2` 字段；`password2` 留空时若确认解锁第二用户会转为交互输入。
+- 解密校验采用**多路径**（`/data/misc/adb`、`/data/data`、`/data/user/0`、`/data/app` 任一可读即通过），因此"用户 0 成功、用户 10 失败"不会被误判为整体失败。
+- 失败时给出明确原因（密码错误、通道 offline 等），不会静默。
 
 ---
 
@@ -416,11 +425,15 @@ twrp-bootstrap.bat 222222          rem 命令行即时传入密码（会留在�
 | 标签 | 作用 |
 |---|---|
 | `:pick_device` | 挑选状态为 `recovery`（或退而求其次 `device`）的设备，回传 `%TWRP_DEV%` / `%TWRP_STATE%` |
-| `:get_password` | 按优先级获取密码，回传 `%TWRP_PASS%` |
-| `:check_decrypted` | 校验 data 已解密，失败时给明确提示并 `exit /b 1` |
+| `:get_password` | 获取主用户密码（第 2 位参数为命令行值），回传 `%TWRP_PASS%` / `%PASS_SOURCE%` |
+| `:get_password2` | 获取第二用户密码（读 `password2` 字段），回传 `%TWRP_PASS2%` / `%PASS2_SOURCE%` |
+| `:check_decrypted` | 多路径校验 data 已解密，失败时给明确提示并 `exit /b 1` |
+| `:check_user2` | 检测第二用户，回传 `%HAS_USER2%`（0/1） |
 | `:push_helper` | 推送 `twrp_auth.sh` 与本机公钥到 `/data/local/tmp` |
 
-密码读取由同目录 `_twrp_secret.ps1` 承担（读 json / 隐藏交互输入，结果经临时文件回传，规避 cmd 括号转义问题）。该 ps1 刻意保持纯 ASCII 以兼容 Windows PowerShell 5.1。
+注意：通过 `call file.bat :label [args]` 调用时，`%1` 是 label 名本身，真参数从 `%2` 起。脚本头部用 `goto %~1` 分发（不能用 `goto :eof`，否则 label 代码体不执行）。
+
+密码读取由同目录 `_twrp_secret.ps1` 承担（`-Field password|password2` 读 json / 隐藏交互输入，结果经临时文件回传，规避 cmd 括号转义问题）。该 ps1 刻意保持纯 ASCII 以兼容 Windows PowerShell 5.1。
 
 **调用示例**（供二次开发）：
 
@@ -477,7 +490,7 @@ su -c 'setprop persist.sys.usb.config mtp,adb; setprop sys.usb.config mtp,adb'
 | 设备状态 | `adb devices` 显示 `recovery`（TWRP）；部分 TWRP 需在 Mount 里勾选 Enable ADB |
 | 通道 | USB 数据线 + 驱动正常，或无线 adb 已连（5555） |
 | 公钥 | 本机 `%USERPROFILE%\.android\adbkey.pub` 存在，或用 `ADB_PUB` 指定 |
-| 密码 | 通过参数 / `twrp_secret.json` / 交互输入提供；注意改过锁屏密码后 TWRP 密码会同步变化 |
+| 密码 | 主用户与第二用户各一条，通过参数 / `twrp_secret.json` / 交互输入提供；注意改过锁屏密码后 TWRP 密码会同步变化 |
 | adb | 无需预装，脚本自动检测/下载 |
 
 ### 5.3 主要流程
@@ -485,9 +498,14 @@ su -c 'setprop persist.sys.usb.config mtp,adb; setprop sys.usb.config mtp,adb'
 ```
 _ensure_adb（定位/下载 adb）
   → :pick_device（选 recovery 设备）
-  → :get_password（参数 > json > 交互输入）
-  → adb shell twrp decrypt <密码>（解密 data，会话级）
-  → :check_decrypted（校验 /data/misc/adb 可见）
+  → :get_password（主用户：参数 > json.password > 交互输入）
+  → adb shell twrp decrypt <主密码>（解密 data 用户0，会话级）
+  → :check_decrypted（多路径校验 data 已挂载）
+  → :check_user2（检测是否存在用户10）
+      → 存在则询问是否解锁第二用户
+          → Y：:get_password2（json.password2 / 参数2 / 交互）
+                 → adb shell twrp decrypt <第二密码>
+          → N：跳过
   → :push_helper（push twrp_auth.sh + 本机公钥）
   → twrp_auth.sh install-key（写 adb_keys，640 system:shell + 标签）
   → twrp_auth.sh config（persist.sys.usb.config=adb，无线 adb 5555）
@@ -495,17 +513,28 @@ _ensure_adb（定位/下载 adb）
   → twrp_auth.sh status（回读校验）
 ```
 
+> 多用户：FBE 设备每个用户有独立解密密码。`twrp decrypt` 对每个用户分别尝试并用同一密码；用户 10（分身/工作资料）密码通常不同，故脚本单独询问、单独解密，且用户 10 未解锁不影响主用户的整体解密判定。
+
 > 关键经验：`persist.sys.usb.config` 必须是 `adb`。历史上写成 `mtp,adb` 会导致 TWRP 里挂不了 MTP、整个 USB 复合配置失败，把 adb 一起带崩、recovery 下 adb 掉线。
 
 ### 5.4 密码处理（不硬编码）
 
-优先级从高到低：
+主用户与第二用户**各自独立**按以下优先级获取（第二用户仅在确认解锁时才取）：
 
-1. **命令行参数**：`twrp-bootstrap.bat <密码>`——即时，但会留在命令行历史，适合临时使用。
-2. **`twrp_secret.json`**：复制 `scripts\twrp\twrp_secret.example.json` 为同目录 `twrp_secret.json`，填写 `password` 字段。该文件已被 `.gitignore` 忽略（任意层级），不会随仓库分发。
-3. **交互输入**：运行时由 PowerShell 隐藏回显输入（PS 不可用时退回明文 `set /p`）。
+1. **命令行参数**：`twrp-bootstrap.bat <主密码> [第二密码]`——即时，但会留在命令行历史，适合临时使用。
+2. **`twrp_secret.json`**：复制 `scripts\twrp\twrp_secret.example.json` 为同目录 `twrp_secret.json`，填写：
 
-均无密码时，脚本打印明确的三种提供方式并退出，不会猜密码、不会静默失败。
+   ```json
+   {
+     "password": "主用户密码",
+     "password2": "第二用户密码（无第二用户可留空）"
+   }
+   ```
+
+   该文件已被 `.gitignore` 忽略（任意层级），不会随仓库分发。
+3. **交互输入**：运行时由 PowerShell 隐藏回显输入（PS 不可用时退回明文 `set /p`）。`password2` 留空但确认解锁第二用户时，会转到交互输入。
+
+均无密码时，脚本打印明确的三种提供方式并退出，不会猜密码、不会静默失败。旧的仅含 `password` 的单密码 json 仍兼容（第二用户走交互输入）。
 
 ### 5.5 注意事项
 
