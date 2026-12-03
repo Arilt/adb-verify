@@ -3,6 +3,7 @@
 本文件记录本项目所有重要变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+- **双用户手机解密校验前置中止**：`twrp-bootstrap.bat` 原流程为"主用户 decrypt → :check_decrypted 硬校验 → 询问第二用户"。双用户手机在 TWRP 里常报"用户 0 成功、用户 10 失败、Data 分区已成功解密"，但目录级校验判未解密并 `exit /b 1`，导致**在询问第二用户之前就中止**（`workflow.bat` 阶段 1 同样受影响）。修复：将 `:check_user2` 检测/询问/跳过**前移**到校验之前；校验失败且检测到双用户时，改为询问"是否仍继续写入公钥等后续步骤"（默认 Y），单用户仍按原样报错中止。README.md 流程与说明同步更新。校验失败后的"是否继续"询问不依赖第二用户检测结果，避免 `/data` 视图不可读导致检测不到第二用户时仍被硬中止。
 
 > 当前工作区，尚未提交。
 

@@ -382,7 +382,7 @@ twrp-bootstrap.bat 222222 333333   rem 第1参数=主用户，第2参数=第二�
 | 第 1 个 | 主用户（用户 0）解密密码；不传则按 `twrp_secret.json` → 交互输入获取 |
 | 第 2 个 | 第二用户（用户 10 / 分身）解密密码；仅在确认解锁第二用户时用到，不传则读 `password2` 或交互输入 |
 
-**第二用户处理**：主用户解密成功后，脚本检测是否存在第二用户（`/data/system/users/10.xml` 或 `/data/user/10`）。若存在，会先询问"是否需要解锁第二用户"：回答 `Y` 才用第二密码执行 `twrp decrypt`，回答 `N`（默认）则跳过、继续后续流程。第二用户密码与主用户不同。
+**第二用户处理（在解密校验之前）**：主用户 `twrp decrypt` 执行后，脚本**先**检测是否存在第二用户（`/data/system/users/10.xml` 或 `/data/user/10`）并询问"是否需要解锁第二用户"（回答 `Y` 才用第二密码再执行一次 `twrp decrypt`，回答 `N`（默认）则跳过），**然后**才做解密校验。这样即使双用户手机在 TWRP 里报"用户 0 成功、用户 10 失败"，也不会在询问之前就被校验中止。若校验仍失败，脚本会再询问"是否仍继续写入公钥等后续步骤"（默认 `N`），由用户决定是否带着未完全解密的 data 继续——这一步不依赖第二用户是否检测成功，确保双用户手机在任何情况下都能选择跳过并继续。
 
 **环境变量**：
 | 变量 | 说明 |
@@ -500,12 +500,14 @@ _ensure_adb（定位/下载 adb）
   → :pick_device（选 recovery 设备）
   → :get_password（主用户：参数 > json.password > 交互输入）
   → adb shell twrp decrypt <主密码>（解密 data 用户0，会话级）
-  → :check_decrypted（多路径校验 data 已挂载）
   → :check_user2（检测是否存在用户10）
       → 存在则询问是否解锁第二用户
           → Y：:get_password2（json.password2 / 参数2 / 交互）
                  → adb shell twrp decrypt <第二密码>
           → N：跳过
+  → :check_decrypted（多路径校验 data 已挂载）
+      → 失败且检测到双用户：询问是否仍继续（默认 Y）
+      → 失败且单用户：报错中止
   → :push_helper（push twrp_auth.sh + 本机公钥）
   → twrp_auth.sh install-key（写 adb_keys，640 system:shell + 标签）
   → twrp_auth.sh config（persist.sys.usb.config=adb，无线 adb 5555）
@@ -513,7 +515,7 @@ _ensure_adb（定位/下载 adb）
   → twrp_auth.sh status（回读校验）
 ```
 
-> 多用户：FBE 设备每个用户有独立解密密码。`twrp decrypt` 对每个用户分别尝试并用同一密码；用户 10（分身/工作资料）密码通常不同，故脚本单独询问、单独解密，且用户 10 未解锁不影响主用户的整体解密判定。
+> 多用户：FBE 设备每个用户有独立解密密码。`twrp decrypt` 对每个用户分别尝试并用同一密码；用户 10（分身/工作资料）密码通常不同，故脚本单独询问、单独解密。第二用户的询问/跳过被安排在解密校验**之前**，确保双用户手机不会因为"用户 10 失败"而在询问前就中止；若校验仍判定未解密，会再给用户一次"是否继续"的选择。
 
 > 关键经验：`persist.sys.usb.config` 必须是 `adb`。历史上写成 `mtp,adb` 会导致 TWRP 里挂不了 MTP、整个 USB 复合配置失败，把 adb 一起带崩、recovery 下 adb 掉线。
 

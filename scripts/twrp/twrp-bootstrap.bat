@@ -42,20 +42,7 @@ if errorlevel 1 (
 echo.
 echo [*] 正在解密 data 主用户（twrp decrypt）...
 %ADB% -s %TWRP_DEV% shell twrp decrypt %TWRP_PASS%
-echo.
-echo [*] 校验解密状态...
-call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
-if errorlevel 1 (
-    echo.
-    echo [ERROR] 解密失败。常见原因：
-    echo [ERROR]   - 密码错误（改过锁屏密码后 TWRP 密码会随之变化）
-    echo [ERROR]   - TWRP 版本对 FBE 支持不佳
-    echo [i] 可用 adb shell sh /data/local/tmp/twrp_auth.sh status 观察。
-    if not defined WF_NOPAUSE pause
-    exit /b 1
-)
-
-rem --- 4) second user check + optional unlock ---
+rem --- 4) second user check + optional unlock (before strict check) ---
 echo.
 echo [*] 检测是否存在第二用户（用户10 / 分身空间）...
 call "%~dp0..\..\lib\_twrp_common.bat" :check_user2
@@ -79,7 +66,28 @@ if "%HAS_USER2%"=="1" (
     echo [i] 未检测到第二用户，跳过。
 )
 
-rem --- 5) push helper ---
+rem --- 5) check decrypted (dual-user tolerant) ---
+echo.
+echo [*] 校验解密状态...
+call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
+if errorlevel 1 (
+    echo.
+    echo [WARN] 目录级校验未通过。若 TWRP 屏幕显示 Data 分区已成功解密，
+    echo [WARN] 多为双用户场景：用户0成功、用户10失败造成的视图判定偏差。
+    echo [WARN] 也可能是密码错误，或 TWRP 对 FBE 支持不佳。
+    set "CONTINUE_ANYWAY="
+    set /p "CONTINUE_ANYWAY=是否仍继续写入公钥等后续步骤？[Y/N，默认 N]: "
+    if /i "!CONTINUE_ANYWAY!"=="Y" (
+        echo [i] 继续后续步骤。
+    ) else (
+        echo [ERROR] 已中止。若确为密码错误，请用正确密码重跑本脚本。
+        echo [i] 也可用 adb shell sh /data/local/tmp/twrp_auth.sh status 观察。
+        if not defined WF_NOPAUSE pause
+        exit /b 1
+    )
+)
+
+rem --- 6) push helper ---
 echo.
 echo [*] 推送辅助脚本与本机公钥...
 call "%~dp0..\..\lib\_twrp_common.bat" :push_helper
