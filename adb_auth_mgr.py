@@ -1,0 +1,445 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+adb_auth_mgr.py - ADB 信任主机授权管理工具
+
+在【已获得合法授权】的 Android 设备上，管理 adb 的信任主机公钥：
+  * list    读取并列出设备已信任的主机公钥（永久 adb_keys + 临时 adb_temp_keys）
+  * verify  校验指定公钥是否已获授权
+  * add     将指定公钥写入授权存储，使对应主机获得永久、免确认授权
+  * export  导出已信任公钥到本地文件
+  * remove  移除指定公钥（谨慎使用）
+
+术语说明：
+  ADB 所谓"授权证书"并非 X.509 证书，而是主机 RSA 密钥对的【公钥】，
+  以 AOSP RSAPublicKey 结构序列化后做 base64，存为一行文本。
+
+用法：
+  python adb_auth_mgr.py --help
+  python adb_auth_mgr.py list
+  python adb_auth_mgr.py verify C:\\Users\\me\\.android\\adbkey.pub
+  python adb_auth_mgr.py add   C:\\Users\\me\\.android\\adbkey.pub --comment "MyPC@Desk"
+  python adb_auth_mgr.py add   newhost.pub --dry-run
+
+安全提示：写入公钥 = 把该主机的私钥等效为设备 shell 钥匙（root 设备上是 root 钥匙）。
+          只写入你本人持有私钥、且确实信任的主机公钥。
+"""
+
+import argparse
+import base64
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+
+# ---------- 基础配置 ----------
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# 默认使用脚本同目录下的 platform-tools；可用 ADB_BIN 环境变量覆盖
+ADB = os.environ.get("ADB_BIN", os.path.join(_HERE, "platform-tools", "adb.exe"))
+KEYS_PATH = "/data/misc/adb/adb_keys"                 # 永久授权（明文文本）
+TEMP_KEYS_PATH = "/data/misc/adb/adb_temp_keys.xml"   # 临时授权（ABX 二进制 XML）
+PERSIST_PUB = "/data/adb/adb_pubkey.txt"              # Magisk 开机脚本的公钥源（若存在则同步）
+BACKUP_DIR = os.path.join(_HERE, "adb_auth_backups")
+
+# 修复 Windows 终端中文输出
+try:
+    if sys.stdout.encoding and sys.stdout.encoding.lower().replace("-", "") != "utf8":
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+
+# ---------- 通用工具 ----------
+def die(msg, code=1):
+    print("[ERROR] " + msg)
+    sys.exit(code)
+
+
+def run_adb(argv, capture=True):
+    """调用 adb.exe，参数以列表传递，避免 shell 引号问题。"""
+    cmd = [ADB] + list(argv)
+    try:
+        if capture:
+            return subprocess.run(cmd, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE)
+        return subprocess.run(cmd)
+    except FileNotFoundError:
+        die("找不到 adb.exe：%s（可用 ADB_BIN 环境变量覆盖）" % ADB)
+
+
+def pick_device(requested=None):
+    if requested:
+        return requested
+    r = run_adb(["devices"])
+    out = r.stdout.decode("utf-8", "replace")
+    found = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "device":
+            found.append(parts[0])
+    if not found:
+        die("没有处于 device 状态的设备。请先连接并授权 adb（adb devices 应显示 device）。")
+    if len(found) > 1:
+        die("检测到 %d 台设备，请用 --serial 指定：%s" % (len(found), ", ".join(found)))
+    return found[0]
+
+
+def su(serial, inner):
+    """以 root 在设备上执行 shell 命令。inner 中避免嵌套单引号。"""
+    return run_adb(["-s", serial, "shell", "su -c '%s'" % inner])
+
+
+def read_remote(serial, path):
+    r = run_adb(["-s", serial, "exec-out", "su -c 'cat %s'" % path])
+    if r.returncode != 0:
+        return None
+    return r.stdout
+
+
+def check_root(serial):
+    r = su(serial, "id -u")
+    return r.stdout.decode("utf-8", "replace").strip() == "0"
+
+
+# ---------- 公钥解析 ----------
+def decode_pub(b64):
+    try:
+        raw = base64.b64decode(b64, validate=False)
+    except Exception:
+        return None
+    # ADB 公钥 blob 长度一般在 300~700 字节；过小视为无效
+    if len(raw) < 100:
+        return None
+    return raw
+
+
+def key_id(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def adb_fingerprint(raw):
+    """ADB 授权对话框风格指纹：SHA256 前 4 字节，冒号分隔大写。"""
+    h = hashlib.sha256(raw).digest()[:4]
+    return ":".join("%02X" % b for b in h)
+
+
+def parse_pub_text(text):
+    """从一行或一段文本中提取 (base64, comment)。"""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        b64 = parts[0]
+        comment = " ".join(parts[1:]) if len(parts) > 1 else ""
+        if decode_pub(b64) is not None:
+            return b64, comment
+    return None, None
+
+
+def parse_pub_file(path):
+    if not os.path.isfile(path):
+        die("公钥文件不存在：%s" % path)
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        b64, comment = parse_pub_text(f.read())
+    if b64 is None:
+        die("文件不是有效的 ADB 公钥（应含 base64 编码的 RSAPublicKey）：%s" % path)
+    return b64, comment
+
+
+def get_permanent(serial):
+    """读取永久授权 adb_keys，返回 [(b64, comment, raw), ...]。"""
+    data = read_remote(serial, KEYS_PATH)
+    if data is None:
+        return []
+    entries = []
+    text = data.decode("utf-8", "replace")
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        raw = decode_pub(parts[0]) if parts else None
+        if raw is None:
+            continue  # 跳过无法解析的垃圾行
+        entries.append((parts[0], " ".join(parts[1:]), raw))
+    return entries
+
+
+def get_temporary(serial):
+    """从 ABX 二进制 XML 中正则提取临时授权的公钥 base64。"""
+    data = read_remote(serial, TEMP_KEYS_PATH)
+    if data is None:
+        return []
+    # ABX 中公钥以明文 base64 内嵌；以 QAAAA 开头（ADB blob 首字节 0x40）
+    found = re.findall(rb"QAAAA[A-Za-z0-9+/]{80,}={0,2}", data)
+    out = []
+    for m in found:
+        b64 = m.decode("ascii", "ignore")
+        raw = decode_pub(b64)
+        if raw is not None:
+            out.append((b64, raw))
+    # 去重
+    seen, uniq = set(), []
+    for b64, raw in out:
+        k = key_id(raw)
+        if k not in seen:
+            seen.add(k)
+            uniq.append((b64, raw))
+    return uniq
+
+
+def fmt_line(b64, comment):
+    return (b64 + (" " + comment if comment else "")).strip()
+
+
+# ---------- 子命令 ----------
+def cmd_list(args):
+    serial = pick_device(args.serial)
+    perm = get_permanent(serial)
+    temp = get_temporary(serial)
+
+    print("=" * 74)
+    print("设备: %s" % serial)
+    print("永久授权存储: %s  (%d 条)" % (KEYS_PATH, len(perm)))
+    print("=" * 74)
+    for i, (b64, comment, raw) in enumerate(perm, 1):
+        print("[%d] 指纹 %s  sha256:%s" %
+              (i, adb_fingerprint(raw), key_id(raw)[:16]))
+        print("     blob字节: %d   注释: %s" %
+              (len(raw), comment or "(无)"))
+        print("     base64: %s..." % b64[:48])
+    if not perm:
+        print("  (空)")
+
+    print()
+    print("=" * 74)
+    print("临时授权存储: %s  (%d 条)" % (TEMP_KEYS_PATH, len(temp)))
+    print("=" * 74)
+    for i, (b64, raw) in enumerate(temp, 1):
+        print("[T%d] 指纹 %s  sha256:%s  base64: %s..." %
+              (i, adb_fingerprint(raw), key_id(raw)[:16], b64[:40]))
+    if not temp:
+        print("  (空)")
+    print()
+    print("[i] 永久授权改 adb_keys；临时授权由系统维护，重启可能重建。")
+
+
+def cmd_verify(args):
+    serial = pick_device(args.serial)
+    b64, comment = parse_pub_file(args.pubfile)
+    raw = decode_pub(b64)
+    kid = key_id(raw)
+
+    perm = get_permanent(serial)
+    temp = get_temporary(serial)
+
+    hit_p = next(((i, c) for i, (b, c, r) in enumerate(perm, 1) if key_id(r) == kid), None)
+    hit_t = next((i for i, (b, r) in enumerate(temp, 1) if key_id(r) == kid), None)
+
+    print("公钥文件 : %s" % args.pubfile)
+    print("指纹     : %s" % adb_fingerprint(raw))
+    print("sha256   : %s" % kid)
+    print("-" * 60)
+    if hit_p:
+        print("[OK] 已获【永久】授权：adb_keys 第 %d 条，注释=%s" % (hit_p[0], hit_p[1] or "(无)"))
+    else:
+        print("[--] 未获永久授权（不在 adb_keys 中）")
+    if hit_t:
+        print("[i]  临时授权中也存在：第 %d 条" % hit_t)
+    else:
+        print("[i]  临时授权中不存在")
+    if not hit_p:
+        print()
+        print("如需授权，运行：python %s add %s --comment \"名称\"" %
+              (os.path.basename(__file__), args.pubfile))
+
+
+def backup_keys(serial, perm):
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = os.path.join(BACKUP_DIR, "adb_keys.%s.bak" % ts)
+    content = "\n".join(fmt_line(b, c) for b, c, r in perm) + "\n"
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    print("[i] 已备份原授权列表到: %s" % path)
+    return path
+
+
+def cmd_add(args):
+    serial = pick_device(args.serial)
+    if not check_root(serial):
+        die("写入授权存储需要 root（设备已 root 但当前 shell 未取得 su）。")
+
+    b64, comment = parse_pub_file(args.pubfile)
+    if args.comment:
+        comment = args.comment
+    raw = decode_pub(b64)
+    kid = key_id(raw)
+
+    perm = get_permanent(serial)
+    for i, (b, c, r) in enumerate(perm, 1):
+        if key_id(r) == kid:
+            print("[OK] 该公钥已获永久授权（adb_keys 第 %d 条，注释=%s），无需写入。" %
+                  (i, c or "(无)"))
+            return
+
+    new_line = fmt_line(b64, comment)
+    print("[*] 待写入公钥:")
+    print("    指纹: %s   sha256: %s" % (adb_fingerprint(raw), kid[:16]))
+    print("    注释: %s" % (comment or "(无)"))
+
+    if args.dry_run:
+        print("[DRY-RUN] 仅演示，不修改设备。将要写入的行:")
+        print("    " + new_line[:120] + "...")
+        print("[DRY-RUN] 完整流程：备份 -> 合并去重 -> push 临时文件 -> cp 覆盖 -> "
+              "修属主/权限/SELinux -> sync -> 同步开机脚本公钥源 -> 重启 adbd -> 验证")
+        return
+
+    # 1) 备份
+    backup_keys(serial, perm)
+
+    # 2) 合并（去重 + 追加）
+    lines = [fmt_line(b, c) for b, c, r in perm]
+    lines.append(new_line)
+    content = "\n".join(lines) + "\n"
+
+    local_tmp = os.path.join(tempfile.gettempdir(), "adb_keys.new.%d" % os.getpid())
+    with open(local_tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+
+    # 3) push 到设备临时位置
+    r = run_adb(["-s", serial, "push", local_tmp, "/data/local/tmp/adb_keys.new"])
+    if r.returncode != 0:
+        os.remove(local_tmp)
+        die("push 失败: %s" % r.stderr.decode("utf-8", "replace"))
+
+    # 4) 原子覆盖 + 修权限/属主/SELinux
+    inner = ("cp /data/local/tmp/adb_keys.new %s && "
+             "chown system:shell %s && chmod 640 %s && "
+             "chcon u:object_r:adb_keys_file:s0 %s && "
+             "sync && rm -f /data/local/tmp/adb_keys.new" %
+             (KEYS_PATH, KEYS_PATH, KEYS_PATH, KEYS_PATH))
+    r = su(serial, inner)
+    os.remove(local_tmp)
+    if r.returncode != 0:
+        die("写入 %s 失败: %s" % (KEYS_PATH, r.stderr.decode("utf-8", "replace")))
+    print("[OK] 已写入 %s" % KEYS_PATH)
+
+    # 5) 同步 Magisk 开机脚本公钥源（防止 MIUI 开机重建 adb_keys 冲掉）
+    chk = su(serial, "test -f %s && echo YES || echo NO" % PERSIST_PUB)
+    if chk.stdout.decode("utf-8", "replace").strip() == "YES":
+        pub_tmp = os.path.join(tempfile.gettempdir(), "adb_pubkey.add.%d" % os.getpid())
+        with open(pub_tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(new_line + "\n")
+        run_adb(["-s", serial, "push", pub_tmp, "/data/local/tmp/adb_pubkey.add"])
+        os.remove(pub_tmp)
+        su(serial, "cat /data/local/tmp/adb_pubkey.add >> %s && "
+                   "chown root:root %s && chmod 600 %s && "
+                   "rm -f /data/local/tmp/adb_pubkey.add" %
+                   (PERSIST_PUB, PERSIST_PUB, PERSIST_PUB))
+        print("[OK] 已同步开机公钥源 %s（重启后自动补回）" % PERSIST_PUB)
+
+    # 6) 重启 adbd 使其重读授权
+    su(serial, "setprop ctl.restart adbd")
+    print("[*] 已重启 adbd，等待通道恢复...")
+
+    # 7) 验证
+    import time
+    time.sleep(6)
+    run_adb(["kill-server"])
+    run_adb(["start-server"])
+    time.sleep(1)
+    perm2 = get_permanent(serial)
+    ok = any(key_id(r) == kid for b, c, r in perm2)
+    if ok:
+        print("[OK] 验证通过：该公钥已在 %s 中（共 %d 条）。" % (KEYS_PATH, len(perm2)))
+        print("[i] 对应主机现在连接应直接为 device，不再弹出授权确认。")
+    else:
+        print("[WARN] 写入后未在 %s 中回读到该公钥，请检查。" % KEYS_PATH)
+
+
+def cmd_export(args):
+    serial = pick_device(args.serial)
+    perm = get_permanent(serial)
+    if not perm:
+        die("设备上没有永久授权公钥可导出。")
+    content = "\n".join(fmt_line(b, c) for b, c, r in perm) + "\n"
+    with open(args.outfile, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    print("[OK] 已导出 %d 条公钥到: %s" % (len(perm), args.outfile))
+
+
+def cmd_remove(args):
+    serial = pick_device(args.serial)
+    if not check_root(serial):
+        die("移除授权需要 root。")
+    perm = get_permanent(serial)
+    target = None
+    if args.by_index and args.by_index.isdigit():
+        idx = int(args.by_index)
+        if 1 <= idx <= len(perm):
+            target = key_id(perm[idx - 1][2])
+    elif args.by_index:
+        # 按指纹前缀匹配
+        for b, c, r in perm:
+            if adb_fingerprint(r).replace(":", "").lower().startswith(
+                    args.by_index.replace(":", "").lower()):
+                target = key_id(r)
+                break
+    if target is None:
+        die("未找到匹配项。请用序号或指纹前缀指定（见 list 输出）。")
+
+    backup_keys(serial, perm)
+    lines = [fmt_line(b, c) for b, c, r in perm if key_id(r) != target]
+    content = "\n".join(lines) + ("\n" if lines else "")
+    local_tmp = os.path.join(tempfile.gettempdir(), "adb_keys.rm.%d" % os.getpid())
+    with open(local_tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    run_adb(["-s", serial, "push", local_tmp, "/data/local/tmp/adb_keys.new"])
+    os.remove(local_tmp)
+    su(serial, "cp /data/local/tmp/adb_keys.new %s && chown system:shell %s && "
+               "chmod 640 %s && chcon u:object_r:adb_keys_file:s0 %s && sync && "
+               "rm -f /data/local/tmp/adb_keys.new" %
+               (KEYS_PATH, KEYS_PATH, KEYS_PATH, KEYS_PATH))
+    su(serial, "setprop ctl.restart adbd")
+    print("[OK] 已移除指定公钥并重启 adbd。")
+
+
+# ---------- 主入口 ----------
+def main():
+    p = argparse.ArgumentParser(
+        description="ADB 信任主机授权管理工具（在已获合法授权的设备上使用）",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--serial", help="设备序列号；不指定则自动选择唯一的 device 设备")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("list", help="列出设备已信任的主机公钥").set_defaults(func=cmd_list)
+
+    pv = sub.add_parser("verify", help="校验指定公钥是否已获授权")
+    pv.add_argument("pubfile", help="公钥文件路径（如 adbkey.pub）")
+    pv.set_defaults(func=cmd_verify)
+
+    pa = sub.add_parser("add", help="写入公钥，授予永久免确认授权")
+    pa.add_argument("pubfile", help="公钥文件路径")
+    pa.add_argument("--comment", help="备注，默认取公钥文件自带注释")
+    pa.add_argument("--dry-run", action="store_true", help="仅演示，不修改设备")
+    pa.set_defaults(func=cmd_add)
+
+    pe = sub.add_parser("export", help="导出已信任公钥到本地文件")
+    pe.add_argument("outfile", help="输出文件路径")
+    pe.set_defaults(func=cmd_export)
+
+    pr = sub.add_parser("remove", help="移除指定公钥（谨慎）")
+    pr.add_argument("by_index", help="list 中的序号，或指纹前缀")
+    pr.set_defaults(func=cmd_remove)
+
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
