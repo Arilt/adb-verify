@@ -1,17 +1,17 @@
 @echo off
 setlocal enabledelayedexpansion
 rem ============================================================
-rem adb-auth-b.bat - 切换到认证模式 B（尝试免认证，实验性）
+rem adb-auth-b.bat - B
 rem
-rem TWRP 环境（状态 recovery）：
-rem   调用 twrp_auth.sh b，尽力把 ro.adb.secure 置 0。
-rem   注意：TWRP 的 adbd 通常本就不校验认证；setprop 对 ro.* 多无效，
-rem   只有存在 resetprop 时才真正生效。脚本会如实打印结果。
-rem 系统环境（状态 device，已 root，装了 adb-mode.sh）：
-rem   走原有逻辑 su -c 'sh /data/adb/adb-mode.sh b'。
+rem TWRP recovery
+rem twrp_auth.sh b ro.adb.secure 0
+rem TWRP adbd setprop ro.*
+rem resetprop
+rem device root adb-mode.sh
+rem su -c 'sh /data/adb/adb-mode.sh b'
 rem ============================================================
 
-title 切换 ADB 认证模式 B
+title �л� ADB ��֤ģʽ B
 
 echo ==========================================================
 echo  WARNING
@@ -42,7 +42,7 @@ if errorlevel 1 (
 )
 
 if /i "%TWRP_STATE%"=="recovery" (
-    echo [*] TWRP 环境：使用 twrp_auth.sh（无需 su）
+    echo [*] TWRP ������ʹ�� twrp_auth.sh������ su��
     call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
     if errorlevel 1 (
         if not defined WF_NOPAUSE pause
@@ -55,7 +55,7 @@ if /i "%TWRP_STATE%"=="recovery" (
     )
     %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh b"
 ) else (
-    echo [*] 系统环境：调用设备端 adb-mode.sh（需 root）
+    echo [*] ϵͳ�����������豸�� adb-mode.sh���� root��
     %ADB% -s %TWRP_DEV% shell "su -c 'sh /data/adb/adb-mode.sh b'"
 )
 

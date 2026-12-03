@@ -4,7 +4,11 @@
 
 ## [Unreleased]
 
-> 当前工作区（2026-12-02），尚未提交。
+> 当前工作区，尚未提交。
+
+### Fixed
+
+- **bat 脚本在其他设备乱码 / 命令被拆散**：此前 `.bat` 用 UTF-8 无 BOM + LF 行尾写成，中文 Windows 的 cmd（936 代码页）会按 GBK 解读并把中文行拆成乱码命令。已将全部 10 个 `.bat` 转为 **GBK 编码 + CRLF 行尾**（936 原生支持），移除无效的 `chcp 65001`，注释行改为 ASCII；新增 `.gitattributes`（`*.bat -text`、`*.ps1 -text`）阻止 autocrlf 破坏字节。已用 936 代码页模拟验证：中文显示正常、无解析错误。
 
 ### Added
 

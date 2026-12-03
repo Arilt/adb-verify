@@ -1,20 +1,20 @@
 @echo off
 setlocal enabledelayedexpansion
 rem ============================================================
-rem usb-mtp-adb.bat - å°† USB å¤åˆè®¾å¤‡è®¾ç½®ä¸º mtp,adb å¹¶å›ºåŒ–ï¼ˆ2026-11-10 22:17 æ–¹æ¡ˆï¼‰
+rem usb-mtp-adb.bat - USB mtp,adb 2026-11-10 22:17
 rem
-rem é€‚ç”¨ç¯å¢ƒï¼šç³»ç»Ÿè¿è¡Œæ€ï¼ˆçŠ¶æ€ deviceï¼‰+ Magisk rootã€‚
-rem æ ¸å¿ƒåŠ¨ä½œï¼ˆä¸ 11æœˆ10æ—¥ å®æµ‹æˆåŠŸçš„å†™æ³•å®Œå…¨ä¸€è‡´ï¼‰ï¼š
-rem   1) su -c 'setprop persist.sys.usb.config mtp,adb;   æŒä¹…å£°æ˜ï¼Œå¼€æœºå init è¯»å–
-rem              setprop sys.usb.config mtp,adb'          è¿è¡ŒæœŸè§¦å‘ USB ç«‹å³é‡é…ç½®
-rem   2) å®‰è£… Magisk å¼€æœºè„šæœ¬ /data/adb/service.d/99-adb-auto.sh
-rem      ï¼ˆboot_completed åè¡¥ adb_enabled=1ã€å…œåº• mtp,adbã€5555 æ— çº¿ adbï¼‰
+rem device + Magisk root
+rem 11 10
+rem 1) su -c 'setprop persist.sys.usb.config mtp,adb; init
+rem setprop sys.usb.config mtp,adb' USB
+rem 2) Magisk /data/adb/service.d/99-adb-auto.sh
+rem boot_completed adb_enabled=1 mtp,adb 5555 adb
 rem
-rem æ³¨æ„ï¼šTWRPï¼ˆçŠ¶æ€ recoveryï¼‰ä¸‹æœ¬æ–¹æ³•ä¸å¯ç”¨ â€”â€” TWRP çš„ç²¾ç®€ init
-rem       æ—¢æ—  suï¼Œsetprop persist.* ä¹Ÿä¸è½ç›˜ã€‚TWRP åœºæ™¯è¯·ç”¨ twrp-bootstrap.batã€‚
+rem TWRP recovery TWRP init
+rem su setprop persist.* TWRP twrp-bootstrap.bat
 rem ============================================================
 
-title USB å¤åˆè®¾å¤‡é…ç½®ä¸º mtp,adb
+title USB ¸´ºÏÉè±¸ÅäÖÃÎª mtp,adb
 
 echo [*] Setting USB config to mtp,adb (persist + runtime, Magisk root)
 
@@ -31,81 +31,81 @@ if errorlevel 1 (
 )
 
 if /i not "%TWRP_STATE%"=="device" (
-    echo [ERROR] å½“å‰è®¾å¤‡çŠ¶æ€ä¸º %TWRP_STATE%ï¼Œä¸æ˜¯ç³»ç»Ÿè¿è¡Œæ€ã€‚
-    echo [ERROR] æœ¬è„šæœ¬éœ€è¦ç³»ç»Ÿå·²å¯åŠ¨ + Magisk rootï¼ˆ11æœˆ10æ—¥æ–¹æ¡ˆçš„å‰æï¼‰ã€‚
-    echo [ERROR] TWRP ç¯å¢ƒè¯·æ”¹ç”¨ twrp-bootstrap.batã€‚
+    echo [ERROR] µ±Ç°Éè±¸×´Ì¬Îª %TWRP_STATE%£¬²»ÊÇÏµÍ³ÔËĞĞÌ¬¡£
+    echo [ERROR] ±¾½Å±¾ĞèÒªÏµÍ³ÒÑÆô¶¯ + Magisk root£¨11ÔÂ10ÈÕ·½°¸µÄÇ°Ìá£©¡£
+    echo [ERROR] TWRP »·¾³Çë¸ÄÓÃ twrp-bootstrap.bat¡£
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
 set "SER=%TWRP_DEV%"
 
-rem --- root æ£€æŸ¥ ---
+rem --- root ---
 %ADB% -s %SER% shell "su -c id" | findstr /c:"uid=0" >nul
 if errorlevel 1 (
-    echo [ERROR] æœªè·å¾— rootï¼ˆsu -c id å¤±è´¥ï¼‰ã€‚Magisk æˆæƒå¼¹çª—å¯èƒ½å¾…ç¡®è®¤ã€‚
+    echo [ERROR] Î´»ñµÃ root£¨su -c id Ê§°Ü£©¡£Magisk ÊÚÈ¨µ¯´°¿ÉÄÜ´ıÈ·ÈÏ¡£
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
-echo [OK] root å¯ç”¨
+echo [OK] root ¿ÉÓÃ
 
 echo.
-echo === æ”¹å‰å±æ€§ ===
+echo === ¸ÄÇ°ÊôĞÔ ===
 %ADB% -s %SER% shell "getprop sys.usb.config; getprop persist.sys.usb.config"
 
-rem --- æ ¸å¿ƒå†™å…¥ï¼špersistï¼ˆæŒä¹…ï¼‰+ sysï¼ˆè¿è¡ŒæœŸç«‹å³ç”Ÿæ•ˆï¼‰ï¼Œä¸ 11æœˆ10æ—¥ä¸€è‡´ ---
+rem --- persist + sys 11 10 ---
 %ADB% -s %SER% shell "su -c 'setprop persist.sys.usb.config mtp,adb; setprop sys.usb.config mtp,adb'"
 if errorlevel 1 (
-    echo [ERROR] setprop å†™å…¥å¤±è´¥ã€‚
+    echo [ERROR] setprop Ğ´ÈëÊ§°Ü¡£
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
-echo [*] ç­‰å¾… USB é‡é…ç½®ï¼ˆ4sï¼‰...
+echo [*] µÈ´ı USB ÖØÅäÖÃ£¨4s£©...
 timeout /t 4 /nobreak >nul
 
-rem --- éªŒè¯è¿è¡ŒæœŸç”Ÿæ•ˆ ---
+rem --- ---
 %ADB% -s %SER% shell "getprop sys.usb.state" | findstr /i "adb" >nul
 if errorlevel 1 (
-    echo [ERROR] sys.usb.state ä¸­æ²¡æœ‰ adbï¼ŒUSB é‡é…ç½®æœªç”Ÿæ•ˆã€‚å½“å‰ï¼š
+    echo [ERROR] sys.usb.state ÖĞÃ»ÓĞ adb£¬USB ÖØÅäÖÃÎ´ÉúĞ§¡£µ±Ç°£º
     %ADB% -s %SER% shell "getprop sys.usb.state"
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
-echo [OK] sys.usb.state å·²å« adbï¼ˆUSB å¤åˆè®¾å¤‡ç«‹å³ç”Ÿæ•ˆï¼‰
+echo [OK] sys.usb.state ÒÑº¬ adb£¨USB ¸´ºÏÉè±¸Á¢¼´ÉúĞ§£©
 
-rem --- éªŒè¯æŒä¹…å€¼ ---
+rem --- ---
 for /f "delims=" %%v in ('%ADB% -s %SER% shell "getprop persist.sys.usb.config"') do set "PERSIST_VAL=%%v"
 if /i not "!PERSIST_VAL!"=="mtp,adb" (
-    echo [ERROR] persist.sys.usb.config å›è¯»ä¸º "!PERSIST_VAL!"ï¼Œåº”ä¸º mtp,adbã€‚
+    echo [ERROR] persist.sys.usb.config »Ø¶ÁÎª "!PERSIST_VAL!"£¬Ó¦Îª mtp,adb¡£
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
-echo [OK] persist.sys.usb.config = mtp,adbï¼ˆå·²è½ç›˜ï¼‰
+echo [OK] persist.sys.usb.config = mtp,adb£¨ÒÑÂäÅÌ£©
 
-rem --- å®‰è£… Magisk å¼€æœºè„šæœ¬ï¼ˆå›ºåŒ–ï¼šå¼€æœºè‡ªåŠ¨å…œåº•ï¼‰ ---
+rem --- Magisk ---
 echo.
-echo [*] å®‰è£…å¼€æœºè„šæœ¬ 99-adb-auto.sh -^> /data/adb/service.d/ ...
+echo [*] °²×°¿ª»ú½Å±¾ 99-adb-auto.sh -^> /data/adb/service.d/ ...
 %ADB% -s %SER% push "%~dp099-adb-auto.sh" /data/local/tmp/99-adb-auto.sh >nul
 %ADB% -s %SER% shell "su -c 'mkdir -p /data/adb/service.d && cp /data/local/tmp/99-adb-auto.sh /data/adb/service.d/ && chmod 755 /data/adb/service.d/99-adb-auto.sh && chown root:root /data/adb/service.d/99-adb-auto.sh && rm -f /data/local/tmp/99-adb-auto.sh'"
 if errorlevel 1 (
-    echo [ERROR] å¼€æœºè„šæœ¬å®‰è£…å¤±è´¥ï¼ˆå±æ€§å·²ç”Ÿæ•ˆï¼Œä½†å¼€æœºå…œåº•æœªå®‰è£…ï¼‰ã€‚
+    echo [ERROR] ¿ª»ú½Å±¾°²×°Ê§°Ü£¨ÊôĞÔÒÑÉúĞ§£¬µ«¿ª»ú¶µµ×Î´°²×°£©¡£
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
 %ADB% -s %SER% shell "su -c 'sh -n /data/adb/service.d/99-adb-auto.sh'" >nul
 if errorlevel 1 (
-    echo [ERROR] å¼€æœºè„šæœ¬è¯­æ³•æ ¡éªŒå¤±è´¥ï¼Œè¯·æ£€æŸ¥ 99-adb-auto.shã€‚
+    echo [ERROR] ¿ª»ú½Å±¾Óï·¨Ğ£ÑéÊ§°Ü£¬Çë¼ì²é 99-adb-auto.sh¡£
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
-echo [OK] /data/adb/service.d/99-adb-auto.sh å·²å®‰è£…ï¼ˆè¯­æ³•æ ¡éªŒé€šè¿‡ï¼‰
+echo [OK] /data/adb/service.d/99-adb-auto.sh ÒÑ°²×°£¨Óï·¨Ğ£ÑéÍ¨¹ı£©
 
 echo.
-echo === æ”¹åå±æ€§ ===
+echo === ¸ÄºóÊôĞÔ ===
 %ADB% -s %SER% shell "getprop sys.usb.config; getprop sys.usb.state; getprop persist.sys.usb.config"
 echo.
 %ADB% devices
 echo.
-echo [i] mtp,adb å·²ç”Ÿæ•ˆï¼šUSB åŒæ—¶æä¾› MTP ä¸ adbï¼›å¼€æœºåç”± 99-adb-auto.sh è‡ªåŠ¨å…œåº•ã€‚
+echo [i] mtp,adb ÒÑÉúĞ§£ºUSB Í¬Ê±Ìá¹© MTP Óë adb£»¿ª»úºóÓÉ 99-adb-auto.sh ×Ô¶¯¶µµ×¡£
 if not defined WF_NOPAUSE pause

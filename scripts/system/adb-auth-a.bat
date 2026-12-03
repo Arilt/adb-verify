@@ -1,17 +1,17 @@
 @echo off
 setlocal enabledelayedexpansion
 rem ============================================================
-rem adb-auth-a.bat - 切换到认证模式 A（密钥认证，安全，推荐默认）
+rem adb-auth-a.bat - A
 rem
-rem TWRP 环境（状态 recovery）：
-rem   复用 _twrp_common 的检测/公钥推送，调用 twrp_auth.sh a：
-rem   保留 adb_keys 公钥、修正 640 system:shell + adb_keys_file 标签、
-rem   ro.adb.secure=1。TWRP 本身是 root，无需 su / Magisk。
-rem 系统环境（状态 device，已 root，装了 adb-mode.sh）：
-rem   走原有逻辑 su -c 'sh /data/adb/adb-mode.sh a'。
+rem TWRP recovery
+rem _twrp_common / twrp_auth.sh a
+rem adb_keys 640 system:shell + adb_keys_file
+rem ro.adb.secure=1 TWRP root su / Magisk
+rem device root adb-mode.sh
+rem su -c 'sh /data/adb/adb-mode.sh a'
 rem ============================================================
 
-title 切换 ADB 认证模式 A
+title �л� ADB ��֤ģʽ A
 
 echo [*] Switching adb auth mode --^> A  (key auth, default / safe)
 
@@ -28,7 +28,7 @@ if errorlevel 1 (
 )
 
 if /i "%TWRP_STATE%"=="recovery" (
-    echo [*] TWRP 环境：使用 twrp_auth.sh（无需 su）
+    echo [*] TWRP ������ʹ�� twrp_auth.sh������ su��
     call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
     if errorlevel 1 (
         if not defined WF_NOPAUSE pause
@@ -41,7 +41,7 @@ if /i "%TWRP_STATE%"=="recovery" (
     )
     %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh a"
 ) else (
-    echo [*] 系统环境：调用设备端 adb-mode.sh（需 root）
+    echo [*] ϵͳ�����������豸�� adb-mode.sh���� root��
     %ADB% -s %TWRP_DEV% shell "su -c 'sh /data/adb/adb-mode.sh a'"
 )
 
