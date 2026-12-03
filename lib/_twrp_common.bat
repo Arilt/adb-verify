@@ -11,7 +11,8 @@ rem
 rem call _ensure_adb.bat %ADB%
 rem setlocal _ensure_adb.bat
 rem ============================================================
-goto :eof
+if "%~1"=="" exit /b 0
+goto %~1
 
 
 rem ------------------------------------------------------------
@@ -40,6 +41,9 @@ if not defined TWRP_DEV (
     echo [ERROR] 当前 `adb devices` 输出：
     %ADB% devices
     echo.
+    echo [提示] 若显示 unauthorized：本机未获手机授权（换电脑后常见）。
+    echo         请在手机上确认「允许 USB 调试」弹窗；TWRP 里可先在
+    echo         Mount 中 Enable ADB 再重插 USB 触发弹窗。
     echo [提示] 若显示 offline：ADB 通道未建立。请确认手机在 TWRP 中、
     echo         USB 线为数据线、驱动正常，并在 TWRP 里勾选
     echo         Mount ^> Enable ADB（部分 TWRP 需手动开启）。
@@ -52,28 +56,19 @@ exit /b 0
 
 rem ------------------------------------------------------------
 :get_password
-rem (see README.md)
-rem 1) %1 bootstrap 1
-rem 2) twrp_secret.json password
-rem 3) _twrp_secret.ps1 set /p
-rem %TWRP_PASS%
-rem PowerShell .ps1 cmd
+rem (see README.md) main password -> TWRP_PASS
 set "TWRP_PASS="
 set "PASS_SOURCE="
 set "PWD_TMP=%TEMP%\_twrp_pwd_%RANDOM%.tmp"
-
-rem --- 1) ---
-if not "%~1"=="" (
-    set "TWRP_PASS=%~1"
+if not "%~2"=="" (
+    set "TWRP_PASS=%~2"
     set "PASS_SOURCE=命令行参数"
     goto :pwd_ok
 )
-
-rem --- 2) twrp_secret.json ---
 set "TWRP_DIR=%~dp0..\scripts\twrp"
 set "SECRET_FILE=%TWRP_DIR%\twrp_secret.json"
 if exist "%SECRET_FILE%" (
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_twrp_secret.ps1" -Path "%SECRET_FILE%" -Out "%PWD_TMP%" >nul 2>&1
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_twrp_secret.ps1" -Path "%SECRET_FILE%" -Field password -Out "%PWD_TMP%" >nul 2>&1
     if not errorlevel 1 if exist "%PWD_TMP%" (
         set /p "TWRP_PASS="<"%PWD_TMP%"
         set "PASS_SOURCE=twrp_secret.json"
@@ -81,10 +76,8 @@ if exist "%SECRET_FILE%" (
         goto :pwd_ok
     )
     del "%PWD_TMP%" >nul 2>&1
-    echo [WARN] twrp_secret.json 存在但未读到 password 字段，将改为交互输入。
+    echo [WARN] twrp_secret.json 未读到 password 字段，改为交互输入。
 )
-
-rem --- 3) ---
 echo [*] 请输入 TWRP 解密密码（输入时不显示，回车结束）：
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_twrp_secret.ps1" -Prompt -Out "%PWD_TMP%" >nul 2>&1
 if not errorlevel 1 if exist "%PWD_TMP%" (
@@ -94,8 +87,6 @@ if not errorlevel 1 if exist "%PWD_TMP%" (
     goto :pwd_ok
 )
 del "%PWD_TMP%" >nul 2>&1
-
-rem --- 3b) ---
 echo [WARN] 隐藏输入不可用，改为明文输入（密码会显示在屏幕上）。
 set /p "TWRP_PASS=密码: "
 if not defined TWRP_PASS goto :pwd_fail
@@ -106,9 +97,8 @@ goto :pwd_ok
 echo.
 echo [ERROR] 未获得 TWRP 密码，无法解密。
 echo [ERROR] 请通过以下任一方式提供：
-echo [ERROR]   1、命令行：twrp-bootstrap.bat 你的密码
-echo [ERROR]   2、文件：复制 twrp_secret.example.json 为 twrp_secret.json
-echo [ERROR]      并填写 password 字段
+echo [ERROR]   1、命令行：twrp-bootstrap.bat 密码
+echo [ERROR]   2、文件：twrp_secret.json 的 password 字段
 echo [ERROR]   3、运行时按提示交互输入
 exit /b 1
 
@@ -117,12 +107,56 @@ echo [i] 密码来源: %PASS_SOURCE%
 exit /b 0
 
 
-rem ------------------------------------------------------------
+:get_password2
+rem (see README.md) second user password -> TWRP_PASS2
+set "TWRP_PASS2="
+set "PASS2_SOURCE="
+set "PWD2_TMP=%TEMP%\_twrp_pwd2_%RANDOM%.tmp"
+if not "%~2"=="" (
+    set "TWRP_PASS2=%~2"
+    set "PASS2_SOURCE=命令行参数"
+    goto :pwd2_ok
+)
+set "TWRP_DIR=%~dp0..\scripts\twrp"
+set "SECRET_FILE=%TWRP_DIR%\twrp_secret.json"
+if exist "%SECRET_FILE%" (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_twrp_secret.ps1" -Path "%SECRET_FILE%" -Field password2 -Out "%PWD2_TMP%" >nul 2>&1
+    if not errorlevel 1 if exist "%PWD2_TMP%" (
+        set /p "TWRP_PASS2="<"%PWD2_TMP%"
+        set "PASS2_SOURCE=twrp_secret.json"
+        del "%PWD2_TMP%" >nul 2>&1
+        goto :pwd2_ok
+    )
+    del "%PWD2_TMP%" >nul 2>&1
+)
+echo [*] 请输入第二用户（用户10）解密密码（输入时不显示，回车结束）：
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0_twrp_secret.ps1" -Prompt -Out "%PWD2_TMP%" >nul 2>&1
+if not errorlevel 1 if exist "%PWD2_TMP%" (
+    set /p "TWRP_PASS2="<"%PWD2_TMP%"
+    set "PASS2_SOURCE=交互输入（隐藏）"
+    del "%PWD2_TMP%" >nul 2>&1
+    goto :pwd2_ok
+)
+del "%PWD2_TMP%" >nul 2>&1
+echo [WARN] 隐藏输入不可用，改为明文输入。
+set /p "TWRP_PASS2=第二用户密码: "
+if not defined TWRP_PASS2 goto :pwd2_fail
+set "PASS2_SOURCE=交互输入（明文）"
+goto :pwd2_ok
+
+:pwd2_fail
+echo [ERROR] 未获得第二用户密码，无法解锁第二用户。
+exit /b 1
+
+:pwd2_ok
+echo [i] 第二用户密码来源: %PASS2_SOURCE%
+exit /b 0
+
+
 :check_decrypted
-rem TWRP data /data/misc/adb FBE
-rem shell Windows
+rem (see README.md) data mounted -> DECRYPTED
 if /i "%TWRP_STATE%"=="recovery" (
-    %ADB% -s %TWRP_DEV% shell "[ -d /data/misc/adb ] && echo DECRYPTED || echo LOCKED" > "%TEMP%\_twrp_dec.tmp" 2>nul
+    %ADB% -s %TWRP_DEV% shell "if [ -d /data/misc/adb ] || [ -d /data/data ] || [ -d /data/user/0 ] || [ -d /data/app ]; then echo DECRYPTED; else echo LOCKED; fi" > "%TEMP%\_twrp_dec.tmp" 2>nul
 ) else (
     %ADB% -s %TWRP_DEV% shell "true; echo DECRYPTED" > "%TEMP%\_twrp_dec.tmp" 2>nul
 )
@@ -131,13 +165,27 @@ for /f "usebackq tokens=* delims=" %%v in ("%TEMP%\_twrp_dec.tmp") do set "DEC=%
 del "%TEMP%\_twrp_dec.tmp" >nul 2>&1
 if /i not "%DEC%"=="DECRYPTED" (
     echo.
-    echo [ERROR] data 分区未解密（或无法读取 /data/misc/adb）。
-    echo [ERROR] 请先执行解密：twrp-bootstrap.bat 会调用
-    echo [ERROR]   adb shell twrp decrypt ^<密码^>
-    echo [ERROR] 解密是会话级的，重启进 TWRP 后需要重新执行。
+    echo [ERROR] data 分区未解密（无法读取 /data 下的目录）。
+    echo [ERROR] 请先执行解密：adb shell twrp decrypt ^<密码^>
+    echo [ERROR] 解密是会话级的，重启进 TWRP 后需重新执行。
     exit /b 1
 )
 echo [i] data 已解密
+exit /b 0
+
+
+:check_user2
+rem (see README.md) detect user 10 -> HAS_USER2
+set "HAS_USER2=0"
+set "U2="
+if /i "%TWRP_STATE%"=="recovery" (
+    %ADB% -s %TWRP_DEV% shell "if [ -f /data/system/users/10.xml ] || [ -d /data/user/10 ]; then echo USER2_YES; else echo USER2_NO; fi" > "%TEMP%\_twrp_u2.tmp" 2>nul
+) else (
+    echo USER2_NO > "%TEMP%\_twrp_u2.tmp"
+)
+for /f "usebackq tokens=* delims=" %%v in ("%TEMP%\_twrp_u2.tmp") do set "U2=%%v"
+del "%TEMP%\_twrp_u2.tmp" >nul 2>&1
+if /i "%U2%"=="USER2_YES" set "HAS_USER2=1"
 exit /b 0
 
 

@@ -6,8 +6,16 @@
 
 > 当前工作区，尚未提交。
 
+### Added
+
+- **双用户（用户 10 / 分身）支持**：`twrp-bootstrap.bat` 在主用户解密成功后用 `:check_user2` 检测是否存在第二用户（`/data/system/users/10.xml` 或 `/data/user/10`）；存在则询问"是否需要解锁第二用户"，回答 Y 才用第二密码执行 `twrp decrypt`，N 则跳过。第二用户密码与主用户不同，独立获取。
+- **密码 json 预留两位**：`twrp_secret.json` / `twrp_secret.example.json` 新增 `password2` 字段；`_twrp_secret.ps1` 增加 `-Field password|password2`；`_twrp_common.bat` 新增 `:get_password2`（回传 `%TWRP_PASS2%` / `%PASS2_SOURCE%`）。旧的单密码 json 仍兼容。`twrp-bootstrap.bat` 第 2 个命令行参数对应第二用户密码。
+
 ### Fixed
 
+- **多用户场景解密被误判失败**：`:check_decrypted` 原只检查 `/data/misc/adb` 单路径，当"用户 0 解密成功、用户 10 解密失败"时误判整体未解密。改为多路径检测（`/data/misc/adb`、`/data/data`、`/data/user/0`、`/data/app` 任一可读即通过），第二用户未解锁不再拖累主用户。
+- **三个 system 脚本编码损坏**：`adb-auth-a.bat` / `adb-auth-b.bat` / `usb-mtp-adb.bat` 在工作区中是 UTF-8 的 `?` 替换字符 + 非法 GBK 字节混合（此前批量注释 ASCII 化时被破坏，非合法 GBK）。已从 git HEAD 的完好 GBK 版本恢复，并重新插入有效的 `TWRP_DEV` 空值 guard。现全部 10 个 bat 均通过「合法 GBK + 纯 CRLF」校验。
+- **`unknown command twrp` / 目标设备编号为空（换电脑后 bootstrap 失败）——真正的根因已定位并修复**：`_twrp_common.bat` 头部原有 `goto :eof`。在 Windows cmd 中，`call file.bat :label` 是**从文件开头顺序执行**的，前置 `goto :eof` 会让脚本在到达任何 label 前就直接返回调用方 —— 于是 `call ... :pick_device` 的代码体从未执行，`TWRP_DEV` 始终为空，`-s %TWRP_DEV% shell twrp decrypt` 里 `-s` 吞掉 `shell`，`twrp` 变成 adb 子命令报 `unknown command twrp`。修复：头部改为参数分发 `if "%~1"=="" exit /b 0` + `goto %~1`（既支持 `call :label`，又防止双击直接执行）；`get_password` 的真参数位从 `%1` 改为 `%2`（因 `%1` 被 label 占用）。已用模拟 adb 做端到端受控测试：`pick_device` 正确回传 `38858e08/recovery`、`get_password` 正确取到密码、`check_decrypted` 正常。此前误判为 unauthorized 授权问题并加的空值保护/guard 保留（作为防御性检查仍有效），并补充 `unauthorized` 状态提示。
 - **bat 脚本在其他设备乱码 / 命令被拆散**：此前 `.bat` 用 UTF-8 无 BOM + LF 行尾写成，中文 Windows 的 cmd（936 代码页）会按 GBK 解读并把中文行拆成乱码命令。已将全部 10 个 `.bat` 转为 **GBK 编码 + CRLF 行尾**（936 原生支持），移除无效的 `chcp 65001`，注释行改为 ASCII；新增 `.gitattributes`（`*.bat -text`、`*.ps1 -text`）阻止 autocrlf 破坏字节。已用 936 代码页模拟验证：中文显示正常、无解析错误。
 
 ### Added
