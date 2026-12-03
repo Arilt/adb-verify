@@ -1,12 +1,19 @@
-# ADB 信任主机授权工具 —— `add` 命令说明
+# ADB 设备调试与信任主机授权工具集
 
-> 用途：在**已获得合法授权**的 Android 设备上，把一台电脑的 ADB 公钥写入设备的永久授权列表，使这台电脑以后连接设备时**无需再点“允许 USB 调试”**，直接获得授权。
->
-> 配套脚本：`adb_auth_mgr.py`（Python 3）、`adb-auth-mgr.bat`（菜单式包装，可选）
+一套 Windows 下用于管理 Android 设备 adb 连接与授权的工具集。核心能力：
+
+- 把指定电脑的 adb 公钥写入设备，获得**永久、免确认**的 USB/无线调试授权
+- 查询、校验、导出、撤销设备上已信任的主机公钥
+- 一键开启无线 adb、一键 scrcpy 投屏
+- 在 A/B 两种 adb 认证模式间切换
+- **所有脚本启动时自动检测 adb，缺失时自动下载并配置**，开箱即用
+
+> **合规前提**：本工具仅可用于你本人合法拥有、或已获得明确授权的设备。
+> 写入公钥等同于把设备 shell 权限授予对应主机（已 root 设备即 root 权限），请谨慎使用。
 
 ---
 
-## 一、先理解：ADB 的“授权证书”是什么
+## 一、目录结构与文件清单
 
 ```
 adb-verify/
@@ -43,7 +50,9 @@ adb-verify/
 
 ---
 
-## 二、运行环境与权限要求
+## 二、快速开始
+
+### 2.1 环境要求
 
 | 项目 | 要求 |
 |---|---|
@@ -101,11 +110,9 @@ scripts\twrp\twrp-bootstrap.bat 222222
 
 ---
 
-## 三、`add` 命令完整格式
+## 三、adb 自动检测与下载机制（重点）
 
-```
-python adb_auth_mgr.py [--serial 设备序列号] add 公钥文件路径 [--comment 备注名称] [--dry-run]
-```
+所有涉及 adb 的脚本在真正执行前都会先调用 `_ensure_adb.bat`（Python 工具内部走等价逻辑），按以下优先级定位 adb：
 
 | 优先级 | 来源 | 说明 |
 |---|---|---|
@@ -115,13 +122,7 @@ python adb_auth_mgr.py [--serial 设备序列号] add 公钥文件路径 [--comm
 | 4 | 旧路径 `F:\platform-tools\adb.exe` | 兼容原始开发环境 |
 | 5 | **自动下载** | 以上都没有时，下载 Google 官方 platform-tools 到项目根目录 |
 
-| 参数 | 是否必填 | 位置 | 说明 |
-|---|---|---|---|
-| `--serial 序列号` | 否 | **必须写在 `add` 前面** | 指定目标设备序列号。多台设备同时在线时必填；不填则自动选择唯一处于 `device` 状态的设备 |
-| `add` | 必填 | 固定子命令 | 表示执行“写入授权”操作 |
-| `公钥文件路径` | 必填 | 紧跟 `add` | 要授权的电脑公钥文件，通常是 `C:\Users\<用户名>\.android\adbkey.pub`；路径含空格时加英文双引号 |
-| `--comment 备注` | 否 | 公钥路径之后 | 给这条授权起个名字，便于日后识别（如电脑名、使用者）。**不填则自动使用公钥文件自带的注释** |
-| `--dry-run` | 否 | 命令末尾 | 只演示、不写设备。用于先预览将写入的内容和完整流程 |
+### 自动下载细节
 
 - **bat 脚本**：调用 `_download_adb.ps1`，从
   `https://dl.google.com/android/repository/platform-tools-latest-windows.zip`
@@ -134,9 +135,8 @@ python adb_auth_mgr.py [--serial 设备序列号] add 公钥文件路径 [--comm
 - **下载失败**：脚本打印明确错误（含失败原因、手动下载地址、目标目录），并以非 0 退出码结束；不会静默失败。
   手动补救：下载对应 zip，把里面的 `platform-tools` 文件夹放到本目录，或设置 `ADB_BIN` 指向已有的 adb。
 
-- **授权自己这台电脑**：直接用 `C:\Users\<用户名>\.android\adbkey.pub`
-- **授权别人的电脑**：让对方把他的 `%USERPROFILE%\.android\adbkey.pub` 发给你，用那个文件执行 `add`
-- 若电脑上没有该文件，说明还没用 adb 连过设备；任意执行一次 `adb devices` 并授权后会自动生成
+> 下载只在**确实找不到任何 adb** 时触发；已有 adb 不会重新下载。
+> 自动下载不会改动系统 PATH，也不会覆盖用户通过 `ADB_BIN` 指定的路径。
 
 ---
 
@@ -159,119 +159,83 @@ python adb_auth_mgr.py [--serial 设备序列号] add 公钥文件路径 [--comm
 **通用格式**：
 
 ```bat
-python adb_auth_mgr.py add "C:\Users\Gocsen\.android\adbkey.pub"
+python adb_auth_mgr.py [--serial 序列号] <子命令> [子命令参数]
 ```
 
-**2）指定备注名称（推荐，便于日后辨认是哪台电脑）：**
+**全局参数**：
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `--serial 序列号` | 否 | 指定目标设备；多台设备同时在线时必填；不填则自动选择唯一的 `device` 设备。**必须写在子命令之前** |
+
+**子命令一览**：
+
+| 子命令 | 功能 | 是否需 root |
+|---|---|---|
+| `list` | 列出设备已信任的永久公钥与临时公钥 | 否 |
+| `verify <公钥文件>` | 校验指定公钥是否已获授权 | 否 |
+| `add <公钥文件>` | 写入公钥，授予永久免确认授权 | **是** |
+| `export <输出文件>` | 导出设备当前所有永久授权公钥 | 否 |
+| `remove <序号或指纹前缀>` | 移除指定公钥（谨慎） | **是** |
+
+#### 4.1.1 `add` 子命令（最常用）
 
 ```bat
-python adb_auth_mgr.py add "C:\Users\Gocsen\.android\adbkey.pub" --comment "Gocsen@Office-PC"
+python adb_auth_mgr.py [--serial 序列号] add 公钥文件路径 [--comment 备注名称] [--dry-run]
 ```
 
-**3）多台设备同时连接时，指定目标设备序列号：**
+| 参数 | 必填 | 位置 | 说明 |
+|---|---|---|---|
+| `pubfile`（公钥文件路径） | 是 | 紧跟 `add` | 要授权的电脑公钥，通常是 `C:\Users\<用户名>\.android\adbkey.pub`；含空格时加英文双引号 |
+| `--comment 备注` | 否 | 公钥路径之后 | 给该条授权命名，便于识别；不填则使用公钥文件自带注释 |
+| `--dry-run` | 否 | 命令末尾 | 只演示、不写设备，用于预览将写入的内容和流程 |
+
+示例：
 
 ```bat
-python adb_auth_mgr.py --serial 38858e08 add "C:\Users\Gocsen\.android\adbkey.pub" --comment "MyPC"
-```
+rem 最简：授权本机
+python adb_auth_mgr.py add "C:\Users\Arilt\.android\adbkey.pub"
 
-> 注意 `--serial` 是全局参数，必须放在 `add` 之前，写成 `add ... --serial xxx` 会不生效。
+rem 带备注（推荐）
+python adb_auth_mgr.py add "C:\Users\Arilt\.android\adbkey.pub" --comment "Arilt@Office-PC"
 
-**4）先用 dry-run 预览，确认无误再真正写入：**
+rem 多设备时指定序列号
+python adb_auth_mgr.py --serial 38858e08 add "newhost.pub" --comment "Lab-PC"
 
-```bat
+rem 先预览再写入
 python adb_auth_mgr.py add "newhost.pub" --comment "ZhangSan-ThinkPad" --dry-run
 ```
 
-**5）adb 不在默认目录时，用环境变量指定：**
+**`add` 执行流程**：检查 root → 解析公钥并计算指纹 → 幂等检查（已授权则跳过） → 备份原授权列表 → 合并去重 → push 临时文件并覆盖 `/data/misc/adb/adb_keys` → 修正属主 `system:shell` / 权限 `640` / SELinux 标签 `adb_keys_file` → `sync` → 同步 Magisk 开机公钥源（如存在） → 重启 adbd → 回读验证。
 
-```bat
-set ADB_BIN=D:\tools\adb.exe
-python adb_auth_mgr.py add "newhost.pub" --comment "MyPC"
-```
-
----
-
-## 五、`add` 执行流程（写入时发生了什么）
-
-1. **检查 root** —— 确认设备 shell 能取得 `su`，否则报错退出
-2. **解析公钥** —— 读取公钥文件，校验格式，计算指纹（SHA256，用于去重和比对）
-3. **幂等检查** —— 若该公钥已在授权列表中，直接提示“已授权”并退出，**不重复写入**
-4. **备份** —— 把当前授权列表备份到脚本同目录的 `adb_auth_backups\adb_keys.<时间戳>.bak`
-5. **合并写入** —— 原列表 + 新公钥合并去重，push 到设备 `/data/local/tmp/`，再覆盖写入 `/data/misc/adb/adb_keys`
-6. **修复权限** —— 设置属主 `system:shell`、权限 `640`、SELinux 标签 `u:object_r:adb_keys_file:s0`，然后 `sync`
-7. **同步开机脚本** —— 若设备存在 Magisk 开机公钥源 `/data/adb/adb_pubkey.txt`，同步追加，防止某些 ROM 开机时重建 `adb_keys` 把新公钥冲掉
-8. **重启 adbd** —— `setprop ctl.restart adbd` 让调试守护进程重新读取授权列表
-9. **回读验证** —— 等待通道恢复后重新读取 `adb_keys`，确认新公钥已在其中
-
----
-
-## 六、冲突与错误处理
-
-| 情况 | 工具行为 |
-|---|---|
-| 公钥已存在（内容相同） | 幂等跳过，提示“已获永久授权，无需写入”，不做任何修改 |
-| 公钥内容相同、注释不同 | 视为同一把钥匙（ADB 认证只认公钥本身），跳过 |
-| 没有设备处于 `device` 状态 | 报错：`没有处于 device 状态的设备` |
-| 多台设备未指定 `--serial` | 报错并列出所有设备，要求用 `--serial` 指定 |
-| 设备未 root | 报错：`写入授权存储需要 root` |
-| 公钥文件不存在 / 格式无效 | 报错并退出，不修改设备 |
-| push / 写入失败 | 报错并给出原因，本地临时文件会被清理 |
-| 写入后回读不到公钥 | 输出 `[WARN]`，提示检查 |
-| 原授权列表非空 | 写入前自动备份，可随时回滚 |
-
-**回滚方法**：用备份文件覆盖设备上的 `adb_keys` 即可，例如
-
-```bat
-adb push "adb_auth_backups\adb_keys.20261201_190000.bak" /data/local/tmp/adb_keys.bak
-adb shell "su -c 'cp /data/local/tmp/adb_keys.bak /data/misc/adb/adb_keys && chown system:shell /data/misc/adb/adb_keys && chmod 640 /data/misc/adb/adb_keys && setprop ctl.restart adbd'"
-```
-
----
-
-## 七、结果验证方式
-
-**方式一：写入后工具自动验证**
-命令末尾会输出 `[OK] 验证通过：该公钥已在 /data/misc/adb/adb_keys 中（共 N 条）`。
-
-**方式二：用 `verify` 单独校验**
-
-```bat
-python adb_auth_mgr.py verify "newhost.pub"
-```
-
-输出示例：
-```
-公钥文件 : newhost.pub
-指纹     : 1A:54:04:77
-sha256   : 9f2c...
-------------------------------------------------------------
-[OK] 已获【永久】授权：adb_keys 第 3 条，注释=ZhangSan-ThinkPad
-```
-
-**方式三：用 `list` 查看设备已信任的全部公钥**
+#### 4.1.2 其他子命令示例
 
 ```bat
 python adb_auth_mgr.py list
+python adb_auth_mgr.py verify "newhost.pub"
+python adb_auth_mgr.py export "trusted_keys.txt"
+python adb_auth_mgr.py remove 3
+rem remove 也支持指纹前缀，如：python adb_auth_mgr.py remove 1A540477
 ```
 
-**方式四：实际连接测试（终极验证）**
-让被授权的那台电脑执行 `adb devices`，若显示 `device` 且**没有弹出“允许 USB 调试”对话框**，说明永久授权已生效。
+**注意事项**：
+- `--serial` 是全局参数，写在子命令**之前**才生效。
+- `add`/`remove` 会在 `adb_auth_backups\` 生成带时间戳的备份，可随时回滚。
+- 公钥内容相同即视为同一把钥匙（注释不同也算重复），不会重复写入。
 
 ---
 
-## 八、安全注意事项（务必阅读）
+### 4.2 `adb-auth-mgr.bat` —— 菜单式包装
 
-1. **写入公钥 = 交出设备 shell 钥匙**。设备已 root 时，这把钥匙就是 root 钥匙。只写入你本人持有私钥、且**确实信任**的电脑公钥。
-2. **全局信任**：`adb_keys` 是设备级列表，不区分用户；任何列在其中的公钥都能获得 shell。
-3. **私钥保密**：公钥可以随意分发，但对应的 `adbkey` 私钥一旦泄露，拿到私钥的人就能以该电脑身份连接所有信任它的设备。
-4. **端口暴露**：如果设备开启了无线调试（如 `5555` 端口），“端口常开 + 永久授权”意味着同一局域网内能连到该端口、并持有对应私钥的主机可直接进入。建议仅在可信网络使用，不用时关闭无线调试。
-5. **合法合规**：仅在自己拥有或已获明确授权的设备上使用；不要用于未经授权的设备。
-6. **撤销授权**：若某台电脑不再可信，用 `remove` 子命令移除，或手动删除 `adb_keys` 中对应行后重启 adbd：
+**功能**：把 `adb_auth_mgr.py` 的五个子命令做成中文菜单，双击即可交互使用。
 
-   ```bat
-   python adb_auth_mgr.py remove 3
-   ```
-   （`3` 是 `list` 输出中的序号，也可用指纹前缀）
+**使用命令**：直接双击，或命令行执行 `adb-auth-mgr.bat`。
+
+**参数**：无命令行参数，运行时按提示输入（公钥文件路径可直接拖入窗口）。
+
+**依赖**：Python 3、adb（自动确保）、root（仅选项 3、5）。
+
+**注意事项**：菜单选项 3（写入）与 5（移除）会修改设备授权列表；操作前建议先用选项 1 查看现状。
 
 ---
 
@@ -589,12 +553,7 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 
 ---
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-## 六、结果验证方式
-=======
 ## 七、结果验证方式
->>>>>>> 0ae8acf (增加twrp功能)
 
 1. **工具自动验证**：`add` 完成后会回读 `adb_keys` 并输出 `[OK] 验证通过`。
 2. **`verify`**：`python adb_auth_mgr.py verify newhost.pub` → 显示是否已获永久授权及所在条目。
@@ -633,11 +592,4 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 
 ---
 
-<<<<<<< HEAD
-**文档对应版本**：工具集 2026-12-02 修订版（新增 adb 自动检测与跨平台自动下载；全部 bat 移除硬编码路径）。
-=======
-**文档版本**：对应 `adb_auth_mgr.py`（2026-12-01 修订：修复 `tempfile` 未导入导致写入路径崩溃的问题；adb 默认路径改为脚本同目录 `platform-tools`）。
->>>>>>> 2673c99 (	new file:   .gitignore)
-=======
 **文档对应版本**：工具集 2026-12-02 修订版（v2：新增 TWRP bootstrap 体系——`twrp-bootstrap.bat` / `twrp_auth.sh` / `_twrp_common.bat`，`adb-auth-a/b` 改为 TWRP/系统双环境，密码不硬编码；v1：adb 自动检测与跨平台自动下载、全部 bat 移除硬编码路径）。
->>>>>>> 0ae8acf (增加twrp功能)
