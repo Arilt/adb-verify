@@ -1,22 +1,22 @@
 @echo off
 setlocal enabledelayedexpansion
 rem ============================================================
-rem twrp-bootstrap.bat - åœ¨ TWRP(recovery) ä¸­å¯ç”¨ ADB çš„ä¸€é”®å¼•å¯¼è„šæœ¬
+rem twrp-bootstrap.bat - TWRP(recovery) ADB
 rem
-rem å®Œæ•´æµç¨‹ï¼š
-rem   1. å®šä½ adbï¼ˆ_ensure_adb.batï¼Œå«è‡ªåŠ¨ä¸‹è½½ï¼‰
-rem   2. æ£€æµ‹ TWRP è®¾å¤‡ï¼ˆçŠ¶æ€ recoveryï¼‰
-rem   3. è·å–è§£å¯†å¯†ç ï¼ˆå‘½ä»¤è¡Œå‚æ•° > twrp_secret.json > äº¤äº’è¾“å…¥ï¼‰
-rem   4. twrp decrypt è§£å¯† data
-rem   5. push è®¤è¯è¾…åŠ©è„šæœ¬ + æœ¬æœºå…¬é’¥
-rem   6. å†™å…¥å…¬é’¥åˆ° adb_keysï¼ˆinstall-keyï¼‰
-rem   7. è®¾ç½® USB=adbã€æ— çº¿ adb 5555ï¼ˆconfigï¼‰
-rem   8. åˆ‡åˆ°æ¨¡å¼ Aï¼ˆå¯†é’¥è®¤è¯ï¼Œå®‰å…¨é»˜è®¤ï¼‰
-rem   9. å›è¯»çŠ¶æ€æ ¡éªŒ
+rem (see README.md)
+rem 1. adb _ensure_adb.bat
+rem 2. TWRP recovery
+rem 3. > twrp_secret.json >
+rem 4. twrp decrypt data
+rem 5. push +
+rem 6. adb_keys install-key
+rem 7. USB=adb adb 5555 config
+rem 8. A
+rem (see README.md)
 rem
-rem ç”¨æ³•ï¼š
-rem   twrp-bootstrap.bat              å¯†ç èµ° json / äº¤äº’è¾“å…¥
-rem   twrp-bootstrap.bat 222222       å‘½ä»¤è¡Œå³æ—¶ä¼ å…¥å¯†ç 
+rem (see README.md)
+rem twrp-bootstrap.bat json /
+rem twrp-bootstrap.bat 222222
 rem ============================================================
 
 title TWRP ADB Bootstrap
@@ -32,41 +32,41 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem --- 2) è®¾å¤‡ ---
+rem --- 2) ---
 call "%~dp0..\..\lib\_twrp_common.bat" :pick_device
 if errorlevel 1 (
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
-rem --- 3) å¯†ç ï¼ˆç¬¬ 1 ä¸ªå‘½ä»¤è¡Œå‚æ•°é€ä¼ ç»™ :get_passwordï¼‰ ---
+rem --- 3) 1 :get_password ---
 call "%~dp0..\..\lib\_twrp_common.bat" :get_password "%~1"
 if errorlevel 1 (
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
-rem --- 4) è§£å¯† ---
+rem --- 4) ---
 echo.
-echo [*] æ­£åœ¨è§£å¯† dataï¼ˆtwrp decryptï¼‰...
+echo [*] ÕıÔÚ½âÃÜ data£¨twrp decrypt£©...
 %ADB% -s %TWRP_DEV% shell twrp decrypt %TWRP_PASS%
 echo.
-echo [*] æ ¡éªŒè§£å¯†çŠ¶æ€...
+echo [*] Ğ£Ñé½âÃÜ×´Ì¬...
 call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
 if errorlevel 1 (
     echo.
-    echo [ERROR] è§£å¯†å¤±è´¥ã€‚å¸¸è§åŸå› ï¼š
-    echo [ERROR]   - å¯†ç é”™è¯¯ï¼ˆæ³¨æ„ï¼šæ”¹è¿‡é”å±å¯†ç å TWRP å¯†ç ä¼šéšä¹‹å˜åŒ–ï¼‰
-    echo [ERROR]   - å¤šç”¨æˆ·ï¼šç”¨æˆ· 10 / åˆ†èº«ç©ºé—´å¯èƒ½ä¸ä¸»ç”¨æˆ·å¯†ç ä¸åŒ
-    echo [ERROR]   - TWRP ç‰ˆæœ¬å¯¹ FBE æ”¯æŒä¸ä½³
-    echo [i] å¯é‡è·‘æœ¬è„šæœ¬å¹¶æ¢ä¸€ä¸ªå¯†ç ï¼›æˆ–ç”¨ adb shell sh /data/local/tmp/twrp_auth.sh status è§‚å¯Ÿã€‚
+    echo [ERROR] ½âÃÜÊ§°Ü¡£³£¼ûÔ­Òò£º
+    echo [ERROR]   - ÃÜÂë´íÎó£¨×¢Òâ£º¸Ä¹ıËøÆÁÃÜÂëºó TWRP ÃÜÂë»áËæÖ®±ä»¯£©
+    echo [ERROR]   - ¶àÓÃ»§£ºÓÃ»§ 10 / ·ÖÉí¿Õ¼ä¿ÉÄÜÓëÖ÷ÓÃ»§ÃÜÂë²»Í¬
+    echo [ERROR]   - TWRP °æ±¾¶Ô FBE Ö§³Ö²»¼Ñ
+    echo [i] ¿ÉÖØÅÜ±¾½Å±¾²¢»»Ò»¸öÃÜÂë£»»òÓÃ adb shell sh /data/local/tmp/twrp_auth.sh status ¹Û²ì¡£
     if not defined WF_NOPAUSE pause
     exit /b 1
 )
 
-rem --- 5) push è¾…åŠ©è„šæœ¬ä¸å…¬é’¥ ---
+rem --- 5) push ---
 echo.
-echo [*] æ¨é€è®¤è¯è¾…åŠ©è„šæœ¬ä¸æœ¬æœºå…¬é’¥...
+echo [*] ÍÆËÍÈÏÖ¤¸¨Öú½Å±¾Óë±¾»ú¹«Ô¿...
 call "%~dp0..\..\lib\_twrp_common.bat" :push_helper
 if errorlevel 1 (
     if not defined WF_NOPAUSE pause
@@ -75,33 +75,33 @@ if errorlevel 1 (
 
 set "SH=/data/local/tmp/twrp_auth.sh"
 
-rem --- 6) å†™å…¥å…¬é’¥ ---
+rem --- 6) ---
 echo.
-echo [*] å†™å…¥æœ¬æœºå…¬é’¥åˆ° /data/misc/adb/adb_keys ...
+echo [*] Ğ´Èë±¾»ú¹«Ô¿µ½ /data/misc/adb/adb_keys ...
 %ADB% -s %TWRP_DEV% shell "sh %SH% install-key"
 
-rem --- 7) USB / æ— çº¿ adb é…ç½® ---
+rem --- 7) USB / adb ---
 echo.
-echo [*] è®¾ç½® USB=adbã€æ— çº¿ adb 5555 ...
+echo [*] ÉèÖÃ USB=adb¡¢ÎŞÏß adb 5555 ...
 %ADB% -s %TWRP_DEV% shell "sh %SH% config"
 
-rem --- 8) é»˜è®¤åˆ‡åˆ°æ¨¡å¼ Aï¼ˆå¯†é’¥è®¤è¯ï¼Œå®‰å…¨ï¼‰ ---
+rem --- 8) A ---
 echo.
-echo [*] åˆ‡æ¢åˆ°æ¨¡å¼ Aï¼ˆå¯†é’¥è®¤è¯ï¼Œæ¨èé»˜è®¤ï¼‰...
+echo [*] ÇĞ»»µ½Ä£Ê½ A£¨ÃÜÔ¿ÈÏÖ¤£¬ÍÆ¼öÄ¬ÈÏ£©...
 %ADB% -s %TWRP_DEV% shell "sh %SH% a"
 
-rem --- 9) æ ¡éªŒ ---
+rem --- 9) ---
 echo.
-echo [*] å›è¯»çŠ¶æ€æ ¡éªŒï¼š
+echo [*] »Ø¶Á×´Ì¬Ğ£Ñé£º
 %ADB% -s %TWRP_DEV% shell "sh %SH% status"
 
 echo.
 echo ============================================================
-echo  å®Œæˆã€‚å½“å‰ adb è®¾å¤‡åˆ—è¡¨ï¼š
+echo  Íê³É¡£µ±Ç° adb Éè±¸ÁĞ±í£º
 echo ============================================================
 %ADB% devices
 echo.
-echo [i] è‹¥ä½ çš„ç”µè„‘å…¬é’¥å·²å†™å…¥ï¼Œé‡å¯è¿›ç³»ç»Ÿååº”å¯å…å¼¹çª—è¿æ¥ã€‚
-echo [i] è‹¥éœ€è¦åˆ‡æ¢è®¤è¯æ¨¡å¼ï¼šadb-auth-a.bat / adb-auth-b.bat
-echo [i] åˆ†è¾¨ç‡å±ç¡¬ä»¶é—®é¢˜ï¼Œæœ¬è„šæœ¬ä¸å¤„ç†ï¼›å¦‚éœ€åŸºç¡€ä¿®æ”¹å‘½ä»¤è§ READMEã€‚
+echo [i] ÈôÄãµÄµçÄÔ¹«Ô¿ÒÑĞ´Èë£¬ÖØÆô½øÏµÍ³ºóÓ¦¿ÉÃâµ¯´°Á¬½Ó¡£
+echo [i] ÈôĞèÒªÇĞ»»ÈÏÖ¤Ä£Ê½£ºadb-auth-a.bat / adb-auth-b.bat
+echo [i] ·Ö±æÂÊÊôÓ²¼şÎÊÌâ£¬±¾½Å±¾²»´¦Àí£»ÈçĞè»ù´¡ĞŞ¸ÄÃüÁî¼û README¡£
 if not defined WF_NOPAUSE pause

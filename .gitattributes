@@ -1,0 +1,4 @@
+# Windows batch files: keep bytes exactly as stored (GBK encoding + CRLF line endings).
+# Without this, core.autocrlf=true may rewrite line endings and break the encoding.
+*.bat -text
+*.ps1 -text

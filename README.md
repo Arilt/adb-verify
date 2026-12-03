@@ -47,12 +47,13 @@ adb-verify/
 
 | 项目 | 要求 |
 |---|---|
-| 电脑系统 | Windows |
-| Python | Python 3（已验证 3.x） |
-| adb 工具 | 放在本脚本同目录的 `platform-tools\adb.exe`；也可用环境变量 `ADB_BIN` 指定其他路径 |
-| 设备连接 | `adb devices` 能列出设备，状态为 `device`（已授权） |
-| 设备权限 | **必须已 root**（写入 `/data/misc/adb/adb_keys` 需要 `su`）。仅 `list`/`verify`/`export` 不需要 root |
-| 使用前提 | 仅在你**本人合法拥有或已获授权**的设备上使用 |
+| 操作系统 | Windows（bat 脚本）；Python 工具本身跨平台 |
+| bat 文件编码 | **GBK + CRLF**（适配中文 Windows 的 cmd 936 代码页）。所有 `.bat` 均为该格式，`.gitattributes` 已锁定禁止转换；**请用记事本/VS Code 按 GBK 保存**，若另存为 UTF-8 会出现乱码或命令被拆散（详见常见问题） |
+| Python | Python 3（仅 `adb_auth_mgr.py` / `adb-auth-mgr.bat` 需要） |
+| adb | **无需预先安装**——脚本会自动检测，缺失则自动下载到本目录 `platform-tools\` |
+| scrcpy | 仅 `cast.bat` 投屏需要；需放在 `platform-tools\scrcpy.exe`（不参与自动下载） |
+| 设备 | 已开启 USB 调试；`adb devices` 显示 `device` |
+| 设备 root | **写入/移除授权需要 root**（`add`、`remove`、`adb-auth-a/b`）；`list`、`verify`、`export` 不需要 |
 
 ### 2.2 一键完整工作流（推荐）
 
@@ -583,6 +584,7 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 
 | 现象 | 原因 / 处理 |
 |---|---|
+| 运行 bat 时满屏乱码、`'xxx' 不是内部或外部命令`、中文行被拆散 | **bat 编码被破坏**：本项目的 `.bat` 必须是 **GBK 编码 + CRLF 行尾**。若被另存为 UTF-8（尤其无 BOM），cmd 在 936 代码页下会把中文拆成乱码命令。用 VS Code 右下角编码选「GBK 重新打开」再保存，或直接重新拉取仓库文件（`.gitattributes` 已锁定 `-text` 防止转换）。不要用 `chcp 65001` 试图解决——cmd 会预读整份 bat，为时已晚 |
 | 提示 `adb not found`，随后自动下载 | 正常流程；网络不通时会打印手动下载地址，请按提示操作 |
 | `more than one device/emulator` | 多设备在线，用 `--serial` 指定目标 |
 | `写入授权存储需要 root` | 设备未 root 或 shell 未取得 `su` |
