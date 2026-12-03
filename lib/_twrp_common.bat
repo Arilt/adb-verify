@@ -223,6 +223,18 @@ if errorlevel 1 (
     echo [ERROR] push 本机公钥失败：%PUB_SRC%
     exit /b 1
 )
+rem --- push Magisk autoboot script (LF enforced, same guard as above) ---
+set "AUTO_SRC=%~dp0..\scripts\system\99-adb-auto.sh"
+set "AUTO_PUSH=%AUTO_SRC%"
+set "AUTO_LF_TMP=%TEMP%\adb_auto_lf_%RANDOM%.sh"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$b=[IO.File]::ReadAllBytes('%AUTO_SRC%'); $o=New-Object System.Collections.Generic.List[byte]; for($i=0;$i -lt $b.Length;$i++){ if($b[$i] -ne 13){ $o.Add($b[$i]) } }; [IO.File]::WriteAllBytes('%AUTO_LF_TMP%',$o.ToArray())" >nul 2>&1
+if not errorlevel 1 if exist "%AUTO_LF_TMP%" set "AUTO_PUSH=%AUTO_LF_TMP%"
+%ADB% -s %TWRP_DEV% push "%AUTO_PUSH%" /data/local/tmp/99-adb-auto.sh
+set "AUTO_RC=%errorlevel%"
+if exist "%AUTO_LF_TMP%" del "%AUTO_LF_TMP%" >nul 2>&1
+if not "%AUTO_RC%"=="0" (
+    echo [WARN] push 99-adb-auto.sh 失败，跳过开机兜底脚本安装。
+)
 %ADB% -s %TWRP_DEV% shell "chmod 755 /data/local/tmp/twrp_auth.sh" >nul 2>&1
 echo [i] 辅助脚本与公钥已推送
 echo [i] 本机公钥: %PUB_SRC%

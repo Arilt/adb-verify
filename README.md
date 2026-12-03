@@ -26,7 +26,7 @@ adb-verify/
 │  │  └─ twrp_secret.json         真实密码文件（运行时生成，已被 git 忽略）
 │  ├─ system/                 【系统阶段】手机已开机进系统时使用
 │  │  ├─ usb-mtp-adb.bat          USB 复合设备设为 mtp,adb 并固化（含开机脚本安装）
-│  │  ├─ 99-adb-auto.sh           Magisk 开机脚本（usb-mtp-adb.bat 自动安装到 service.d）
+│  │  ├─ 99-adb-auto.sh           Magisk 开机脚本（TWRP 阶段 install-autoboot 安装；usb-mtp-adb.bat 阶段幂等重装）
 │  │  ├─ adb-auth-a.bat           切换到认证模式 A（TWRP/系统双环境，安全，推荐）
 │  │  └─ adb-auth-b.bat           切换到认证模式 B（TWRP/系统双环境，实验性，实测无效）
 │  └─ tools/                  【日常工具】连接、投屏与授权管理
@@ -412,7 +412,8 @@ twrp-bootstrap.bat 222222 333333   rem 第1参数=主用户，第2参数=第二�
 | `a` | 模式 A：保留密钥认证，`ro.adb.secure=1` |
 | `b` | 模式 B：尽力置 `ro.adb.secure=0`，并如实打印是否生效 |
 | `config` | 写 `persist.sys.usb.config=adb`、`service.adb.tcp.port=5555` |
-| `status` | 只读打印当前认证相关状态 |
+| `install-autoboot` | 把 `/data/local/tmp/99-adb-auto.sh` 安装到 `/data/adb/service.d/`（Magisk 开机兜底），并确保本机公钥进入开机公钥源 `/data/adb/adb_pubkey.txt`。TWRP 自身 root、data 解密后 `/data/adb` 可写，**在 TWRP 阶段即可完成安装**，不依赖系统态 adb 通道 |
+| `status` | 只读打印当前认证相关状态（含 Magisk / 开机脚本 / persist 落盘值） |
 
 **注意事项**：`ro.adb.secure` 是只读属性，只有 `resetprop` 能真正改；TWRP 通常没有，此时 `setprop` 仅当会话有效。脚本对失败做容错并说明，不静默。运行日志写入 `/data/local/tmp/twrp_auth.log`。
 
@@ -460,7 +461,7 @@ su -c 'setprop persist.sys.usb.config mtp,adb; setprop sys.usb.config mtp,adb'
 - `persist.sys.usb.config`：持久声明，开机后由 init 读取；
 - `sys.usb.config`：运行期属性，触发 USB **立即**重配置，无需重启。
 
-**主要流程**：定位 adb → 挑选系统态设备 → root 检查（`su -c id`）→ 打印改前属性 → 双属性写入 → 等待 4 秒 → 校验 `sys.usb.state` 含 `adb`、`persist` 回读为 `mtp,adb` → 推送 `99-adb-auto.sh` 到 `/data/adb/service.d/`（`chmod 755`、`chown root:root`、`sh -n` 语法校验）→ 打印改后属性与设备列表。
+**主要流程**：定位 adb → 挑选系统态设备 → root 检查（`su -c id`）→ 打印改前属性 → 双属性写入 → 等待 4 秒 → 校验 `sys.usb.state` 含 `adb`、`persist` 回读为 `mtp,adb` → 推送 `99-adb-auto.sh` 到 `/data/adb/service.d/`（`chmod 755`、`chown root:root`、`sh -n` 语法校验；该脚本现已在 TWRP 阶段由 `install-autoboot` 预装，此处幂等重装）→ 打印改后属性与设备列表。
 
 **使用命令**：`usb-mtp-adb.bat`（无参数）。
 
@@ -468,7 +469,7 @@ su -c 'setprop persist.sys.usb.config mtp,adb; setprop sys.usb.config mtp,adb'
 
 **注意事项**：
 - **不适用于 TWRP（状态 `recovery`）**：TWRP 的精简 init 没有 `su`，且 `setprop persist.*` 不落盘（详见第五节与常见问题）。TWRP 场景请用 `twrp-bootstrap.bat`。
-- 配套的 `99-adb-auto.sh` 为 Magisk `late_start service` 脚本，开机后自动：**恢复 `adb_keys` 公钥**（MIUI 每次开机重建 `adb_keys` 会冲掉手写公钥，公钥源为手机上的 `/data/adb/adb_pubkey.txt`；恢复后重启 adbd）→ 补 `adb_enabled=1`（绕过 MIUI 开机不挂 ADB 的拦截）→ `sys.usb.config` 缺 `adb` 时兜底写入 `mtp,adb` → `service.adb.tcp.port=5555` 并按需重启 adbd（无线 adb 常驻）。
+- 配套的 `99-adb-auto.sh` 为 Magisk `late_start service` 脚本，开机后自动：**恢复 `adb_keys` 公钥**（MIUI 每次开机重建 `adb_keys` 会冲掉手写公钥，公钥源为手机上的 `/data/adb/adb_pubkey.txt`；恢复后重启 adbd）→ 补 `adb_enabled=1`（绕过 MIUI 开机不挂 ADB 的拦截）→ 无条件纠正 `persist.sys.usb.config=mtp,adb`（TWRP 会话的 resetprop 可能把落盘值污染成仅 `adb`；`sys.usb.config` 运行期缺 `adb` 时也补写）→ `service.adb.tcp.port=5555` 并按需重启 adbd（无线 adb 常驻）。
 - 改动 `sys.usb.config` 时 USB 会瞬间重配置，adb 可能短暂掉线后自动恢复；若掉线未恢复，重新插拔 USB 即可。
 
 ---
@@ -512,6 +513,7 @@ _ensure_adb（定位/下载 adb）
   → twrp_auth.sh install-key（写 adb_keys，640 system:shell + 标签）
   → twrp_auth.sh config（persist.sys.usb.config=adb，无线 adb 5555）
   → twrp_auth.sh a（安全默认：密钥认证）
+  → twrp_auth.sh install-autoboot（把 99-adb-auto.sh 装进 Magisk service.d，不依赖系统态 adb）
   → twrp_auth.sh status（回读校验）
 ```
 
@@ -542,7 +544,7 @@ _ensure_adb（定位/下载 adb）
 
 - 解密是会话级的，每次进 TWRP 都要重跑；用户 10 / 分身空间密码可能与主用户不同。
 - TWRP 里 scrcpy 用不了（minui 渲染，无 SurfaceFlinger），投屏需进系统后用 `cast.bat`。
-- `ro.adb.secure` / persist 属性跨重启是否保持取决于 ROM；系统启动后的持久化由 Magisk 开机脚本 `/data/adb/service.d/99-adb-auto.sh` + `/data/adb/adb_pubkey.txt` 兜底。
+- `ro.adb.secure` / persist 属性跨重启是否保持取决于 ROM；TWRP 里的 `resetprop persist.*` **不保证落盘**（本次会话的 `persist.usb.config=adb` 只是会话值）。系统启动后的持久化由 Magisk 开机脚本 `/data/adb/service.d/99-adb-auto.sh` + `/data/adb/adb_pubkey.txt` 兜底——该脚本现已在 TWRP 阶段直接安装（`install-autoboot`），即使开机后 adb 不通也能生效，不再形成"阶段 3 装不上 → adb 不通"的死锁。
 - 分辨率属硬件面板问题，本方案不处理；如需基础修改命令见 5.6。
 
 ### 5.6 分辨率基础命令（仅供参考，本脚本集不自动执行）

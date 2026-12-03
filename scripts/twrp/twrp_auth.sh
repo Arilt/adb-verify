@@ -12,6 +12,10 @@
 #   a             切到模式 A（密钥认证）：保留 adb_keys，ro.adb.secure=1
 #   b             切到模式 B（尝试免认证）：尽力把 ro.adb.secure 置 0
 #   config        写入 USB 配置：persist.sys.usb.config=adb、无线 adb 5555
+#   install-autoboot  把 /data/local/tmp/99-adb-auto.sh 安装到 /data/adb/service.d/
+#                 （Magisk 开机兜底：补 adb_enabled、USB 补 adb、5555、公钥恢复）。
+#                 TWRP 自身 root 且 data 解密后 /data/adb 可写，因此**在 TWRP 阶段
+#                 即可完成安装**，不依赖系统态 adb 通道（否则开机 adb 不通时死锁）。
 #   status        打印当前认证相关状态（只读）
 #
 # 注意：ro.adb.secure 是只读属性。有 resetprop 才能真改；TWRP 通常没有，
@@ -22,6 +26,9 @@
 LOG=/data/local/tmp/twrp_auth.log
 KEYFILE=/data/misc/adb/adb_keys
 PUBFILE=/data/local/tmp/twrp_adb_pubkey.txt
+AUTOFILE=/data/local/tmp/99-adb-auto.sh
+AUTODST=/data/adb/service.d/99-adb-auto.sh
+PUBSRC=/data/adb/adb_pubkey.txt
 
 log() {
     echo "[twrp_auth] $*"
@@ -99,6 +106,44 @@ mode_b() {
     log "      仍需 Magisk 的 resetprop。实测目标机型上 B 的免认证效果不成立。"
 }
 
+install_autoboot() {
+    if [ ! -d /data/adb ]; then
+        log "ERROR: /data/adb 不可访问（data 未解密？），无法安装开机脚本"
+        return 1
+    fi
+    if [ ! -f "$AUTOFILE" ]; then
+        log "ERROR: 找不到 $AUTOFILE（PC 端未 push 99-adb-auto.sh？）"
+        return 1
+    fi
+    if [ ! -d /data/adb/magisk ] && [ ! -f /data/adb/magisk.db ]; then
+        log "WARN: 未检测到 Magisk（/data/adb/magisk 缺失），service.d 脚本可能不会被执行"
+    fi
+    mkdir -p /data/adb/service.d 2>/dev/null
+    cp "$AUTOFILE" "$AUTODST" || { log "ERROR: cp 到 service.d 失败"; return 1; }
+    chmod 755 "$AUTODST" 2>/dev/null
+    chown root:root "$AUTODST" 2>/dev/null
+    if sh -n "$AUTODST" 2>/dev/null; then
+        log "开机兜底脚本已安装：$AUTODST（语法 OK）"
+    else
+        log "WARN: $AUTODST 语法校验未通过或当前 sh 不支持 -n"
+    fi
+    # 确保开机公钥源包含本机公钥（Magisk 脚本用它恢复 adb_keys）
+    if [ -s "$PUBFILE" ]; then
+        NEWLINE=$(grep -v '^[[:space:]]*$' "$PUBFILE" | head -n 1)
+        FP=$(echo "$NEWLINE" | awk '{print $1}' | cut -c1-40)
+        if [ -n "$FP" ]; then
+            mkdir -p /data/adb 2>/dev/null
+            [ -f "$PUBSRC" ] || : > "$PUBSRC" 2>/dev/null
+            if ! grep -F "$FP" "$PUBSRC" >/dev/null 2>&1; then
+                echo "$NEWLINE" >> "$PUBSRC"
+                log "本机公钥已追加到 $PUBSRC"
+            fi
+        fi
+    fi
+    sync
+    log "install-autoboot 完成"
+}
+
 do_config() {
     set_prop persist.sys.usb.config adb
     set_prop service.adb.tcp.port 5555
@@ -115,6 +160,13 @@ do_status() {
     echo -n "adb_keys             = "; if [ -f "$KEYFILE" ]; then wc -l < "$KEYFILE"; else echo "MISSING"; fi
     echo -n "resetprop available  = "; command -v resetprop >/dev/null 2>&1 && echo yes || echo no
     echo -n "data decrypted       = "; [ -d /data/misc/adb ] && echo yes || echo no
+    echo -n "magisk               = "; if [ -d /data/adb/magisk ] || [ -f /data/adb/magisk.db ]; then echo yes; else echo no; fi
+    echo -n "autoboot script      = "; [ -f "$AUTODST" ] && echo yes || echo no
+    echo -n "persist.file         = "; if [ -f /data/property/persistent_properties ]; then
+        strings /data/property/persistent_properties 2>/dev/null | grep -A1 '^persist.sys.usb.config$' | tail -n 1 || echo "(usb.config 未落盘)"
+    else
+        echo missing
+    fi
 }
 
 case "$1" in
@@ -122,9 +174,10 @@ case "$1" in
     a|A)         mode_a ;;
     b|B)         mode_b ;;
     config)      do_config ;;
+    install-autoboot) install_autoboot ;;
     status)      do_status ;;
     *)
-        echo "usage: twrp_auth.sh {install-key|a|b|config|status}"
+        echo "usage: twrp_auth.sh {install-key|a|b|config|install-autoboot|status}"
         exit 2
         ;;
 esac

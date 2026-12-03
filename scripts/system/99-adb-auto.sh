@@ -40,10 +40,12 @@ fi
 settings put global adb_enabled 1
 
 # 2) USB 功能补上 adb，保留 MTP 以便传文件
+#    persist 无条件纠正为 mtp,adb：TWRP 会话里的 resetprop 可能把落盘值
+#    污染成仅 "adb"，此时旧逻辑（sys.usb.config 含 adb 则跳过）不会纠正它
+setprop persist.sys.usb.config mtp,adb
 case "$(getprop sys.usb.config)" in
     *adb*) ;;
     *)
-        setprop persist.sys.usb.config mtp,adb
         setprop sys.usb.config mtp,adb
         ;;
 esac
