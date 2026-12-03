@@ -157,7 +157,26 @@ scripts\twrp\twrp-bootstrap.bat 222222
 | `verify` | 校验指定公钥是否已获授权 | 否 |
 | `add` | 写入公钥，授予永久免确认授权 | 是 |
 | `export` | 导出已信任公钥到本地文件（`--temp` 导出临时授权） | 否 |
-| `remove` | 移除指定公钥（谨慎） | 是 |
+| `remove` | 移除指定公钥（自动清理 永久+临时+公钥源 三层并复验） | 是 |
+| `purge` | **彻底清除公钥**（永久+临时+公钥源三层，默认保留本机） | 是 |
+
+**`purge`（彻底清除）**：公钥实际存在于 4 层——① `adb_keys`（永久）、② `adb_temp_keys.xml`（临时，
+ABX 二进制 XML）、③ `/data/adb/adb_pubkey.txt`（开机公钥源，`99-adb-auto.sh` 每次开机整份追加回
+`adb_keys`）、④ `system_server` 内存中的已确认公钥集合。`remove` 只覆盖 ①②③ 的单条移除；
+`purge` 面向批量清除场景：
+
+```bat
+python adb_auth_mgr.py purge all                        rem 清除全部非本机公钥（三层），保留本机
+python adb_auth_mgr.py purge 6A:CA:E5:11 --dry-run      rem 预览指定指纹的清除效果
+python adb_auth_mgr.py purge all --reboot               rem 清除后自动重启（清空框架内存 ④）
+python adb_auth_mgr.py purge all --include-local        rem 连本机一起清（公钥源清空，开机不再自动恢复）
+```
+
+- 默认通过本机 `~/.android/adbkey.pub` 识别"本机公钥"并保留；`all` 且无法识别本机时会拒绝执行以防误清。
+- ② 为 ABX 二进制无行结构，含目标公钥时**整体删除**（框架自动重建，永久授权不受影响）。
+- ①③ 按公钥 base64 前缀过滤后 cat 回写原文件（保留 inode/属主/权限/SELinux 上下文）。
+- ④ 只能靠重启清空；清除后务必重启手机再 `list` 校验，否则 adbd 一重启内存里的公钥会重新落盘。
+- 三个存储修改前均自动备份到 `adb_auth_backups\`。
 
 **`export --temp`（导出临时授权公钥）**：手机弹窗手动确认的公钥只进入临时授权存储
 `/data/misc/adb/adb_temp_keys.xml`，**不进** `/data/adb/adb_pubkey.txt` 公钥源——MIUI 每次开机重建
