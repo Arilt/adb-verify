@@ -460,8 +460,15 @@ def cmd_export(args):
     if not perm:
         die("设备上没有永久授权公钥可导出。")
     content = "\n".join(fmt_line(b, c) for b, c, r in perm) + "\n"
-    with open(args.outfile, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
+    if os.path.isdir(args.outfile):
+        die("导出失败：%s 是一个已存在的目录（Windows 会把纯扩展名的 .pub 解析成目录）。"
+            "请换一个显式文件名，例如：export adb_pubkeys.pub" % args.outfile)
+    try:
+        with open(args.outfile, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+    except PermissionError:
+        die("导出失败：无法写入 %s（权限被拒绝）。Windows 上请避免用纯扩展名（如 .pub）当文件名，"
+            "它可能已被解析为目录；请改用如 adb_pubkeys.pub 这类带主名的文件。" % args.outfile)
     print("[OK] 已导出 %d 条公钥到: %s" % (len(perm), args.outfile))
 
 
