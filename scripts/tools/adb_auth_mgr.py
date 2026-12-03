@@ -165,8 +165,6 @@ def run_adb(argv, capture=True):
 
 
 def pick_device(requested=None):
-    if requested:
-        return requested
     r = run_adb(["devices"])
     out = r.stdout.decode("utf-8", "replace")
     found = []
@@ -174,6 +172,14 @@ def pick_device(requested=None):
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "device":
             found.append(parts[0])
+    if requested:
+        # 校验指定的 serial 确实在线，否则后续命令全部 "device not found"，
+        # 会被静默当成"读取结果为空"（例如拔掉数据线后仍传 USB 序列号）
+        if requested in found:
+            return requested
+        die("指定的 --serial %s 不在线（或未授权）。当前可用设备：%s\n"
+            "提示：USB 序列号只在数据线连接时存在；无线连接请用 IP:端口（如 10.0.0.143:5555），"
+            "或不传 --serial 自动选择。" % (requested, ", ".join(found) if found else "无"))
     if not found:
         die("没有处于 device 状态的设备。请先连接并授权 adb（adb devices 应显示 device）。")
     if len(found) > 1:
@@ -458,9 +464,21 @@ def cmd_add(args):
 
 def cmd_export(args):
     serial = pick_device(args.serial)
-    perm = get_permanent(serial)
-    if not perm:
-        die("设备上没有永久授权公钥可导出。")
+    if args.temp:
+        # 临时授权（adb_temp_keys.xml）：ABX 中无注释字段，注释用指纹占位，
+        # 便于区分来源；公钥 base64 与永久授权格式一致，可直接用于 add
+        temp = get_temporary(serial)
+        if not temp:
+            die("设备上没有临时授权公钥可导出。")
+        entries = [(b64, "temp@%s" % adb_fingerprint(raw).replace(":", ""), raw)
+                   for b64, raw in temp]
+        note = "临时授权"
+    else:
+        entries = get_permanent(serial)
+        if not entries:
+            die("设备上没有永久授权公钥可导出。")
+        note = "永久授权"
+    perm = entries
     content = "\n".join(fmt_line(b, c) for b, c, r in perm) + "\n"
     if os.path.isdir(args.outfile):
         die("导出失败：%s 是一个已存在的目录（Windows 会把纯扩展名的 .pub 解析成目录）。"
@@ -471,7 +489,7 @@ def cmd_export(args):
     except PermissionError:
         die("导出失败：无法写入 %s（权限被拒绝）。Windows 上请避免用纯扩展名（如 .pub）当文件名，"
             "它可能已被解析为目录；请改用如 adb_pubkeys.pub 这类带主名的文件。" % args.outfile)
-    print("[OK] 已导出 %d 条公钥到: %s" % (len(perm), args.outfile))
+    print("[OK] 已导出 %d 条%s公钥到: %s" % (len(perm), note, args.outfile))
 
 
 def cmd_remove(args):
@@ -551,6 +569,8 @@ def main():
 
     pe = sub.add_parser("export", help="导出已信任公钥到本地文件")
     pe.add_argument("outfile", help="输出文件路径")
+    pe.add_argument("--temp", action="store_true",
+                    help="导出临时授权（adb_temp_keys.xml）而非永久授权")
     pe.set_defaults(func=cmd_export)
 
     pr = sub.add_parser("remove", help="移除指定公钥（谨慎）")

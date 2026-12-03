@@ -156,8 +156,20 @@ scripts\twrp\twrp-bootstrap.bat 222222
 | `list` | 列出设备已信任的主机公钥 | 否 |
 | `verify` | 校验指定公钥是否已获授权 | 否 |
 | `add` | 写入公钥，授予永久免确认授权 | 是 |
-| `export` | 导出已信任公钥到本地文件 | 否 |
+| `export` | 导出已信任公钥到本地文件（`--temp` 导出临时授权） | 否 |
 | `remove` | 移除指定公钥（谨慎） | 是 |
+
+**`export --temp`（导出临时授权公钥）**：手机弹窗手动确认的公钥只进入临时授权存储
+`/data/misc/adb/adb_temp_keys.xml`，**不进** `/data/adb/adb_pubkey.txt` 公钥源——MIUI 每次开机重建
+`adb_keys` 时会被冲掉，该设备下次连接需重新授权。可先导出临时公钥再用 `add` 提升为永久免确认：
+
+```bat
+python adb_auth_mgr.py export temp_keys_backup.pub --temp   rem 导出临时授权
+python adb_auth_mgr.py add temp_keys_backup.pub --comment "另一台设备"  rem 提升为永久
+```
+
+临时授权存储为 ABX 二进制 XML，无注释字段，导出时注释以 `temp@指纹` 占位；公钥 base64 与永久授权
+格式一致，导出文件可直接用于 `add`。
 
 **1）最简写法**：
 
@@ -645,4 +657,4 @@ python adb_auth_mgr.py list
 
 ---
 
-**文档对应版本**：2026-12-03 修订版（v3：开机兜底闭环——`install-autoboot`、workflow 阶段 2.5 验收跳过、`.sh` LF 锁定与 push 前 LF 化、`export` 目录名诊断；v2：TWRP bootstrap 体系——`twrp-bootstrap.bat` / `twrp_auth.sh` / `_twrp_common.bat`，双用户密码支持；v1：adb 自动检测与跨平台自动下载、全部 bat 移除硬编码路径）。
+**文档对应版本**：2026-12-03 修订版（v3：开机兜底闭环——`install-autoboot`、workflow 阶段 2.5 验收跳过、`.sh` LF 锁定与 push 前 LF 化、`export` 目录名诊断、`export --temp` 临时公钥导出、`remove` 三层撤销、`pick_device` serial 校验；v2：TWRP bootstrap 体系——`twrp-bootstrap.bat` / `twrp_auth.sh` / `_twrp_common.bat`，双用户密码支持；v1：adb 自动检测与跨平台自动下载、全部 bat 移除硬编码路径）。
