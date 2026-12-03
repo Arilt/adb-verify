@@ -3,6 +3,7 @@
 本文件记录本项目所有重要变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
 ## [Unreleased]
+- **`adb_auth_mgr.py remove` 三层撤销修复**：撤销一台电脑的授权只删 `adb_keys` 不够。已在 Redmi K40 / MIUI 受控实验证实：公钥实际存在于三层——① `/data/misc/adb/adb_keys`（永久）、② `/data/misc/adb/adb_temp_keys.xml`（框架 always-allow）、③ `system_server` 内存中的已确认公钥集合；**adbd 重启时框架会把内存集合里的所有公钥整体重新落盘**（即使对应 PC 未连接，实测复现 3 次）。修复：`remove` 同步清理 ①②，重启 adbd 后自动复验（最多 20s 轮询），检测到框架复活时打印明确警告与正确流程（清理文件后直接重启手机、中间不重启 adbd，并检查 `/data/adb/adb_pubkey.txt` 公钥源）。已实际完成 Lenovo@IT23030012 公钥的彻底撤销：清理两存储 → 重启手机 → 开机后三存储校验全部为 0，本机公钥由 `99-adb-auto.sh` 自动恢复，USB/TCP adb 正常。README「安全注意事项-撤销授权」补三层结构表与正确流程。
 - **wifi-adb.bat / cast.bat 优先复用已连接的无线设备 + 移除误导性示例 IP**：`192.168.1.100` 原是检测失败提示里**硬编码的示例占位 IP**（并非检测到的地址），易被误解为真实手机 IP。修复两点：① 未指定 IP 时先解析 `adb devices`，若已有 `*:5555` 且状态为 `device` 的无线连接（典型场景：阶段 4 切模式 A 重启 adbd 后 USB 设备暂未重新枚举，但 TCP 连接还在），直接提取其 IP 复用，不再依赖 `adb -d` 的 USB 检测；② 检测失败提示改为 `wifi-adb.bat <phone IP>` 占位符。已实测命中真实场景：正确识别已连接的 `10.0.0.143:5555` 并幂等连接。
 - **README.md 全面重排**：统一章节编号（原先存在两个"五"两个"六"两个"八"、4.x 小节穿插错位）；重组为 目录 → 一(项目结构与授权原理，目录树与`adb_keys` 格式合并) → 二(运行环境与快速开始，补 2.1 标题) → 三(脚本与命令详解 3.1~3.13，含合并后的内部辅助节与 adb 自动下载细节) → 四(TWRP 专题 4.1~4.6) → 五(结果验证) → 六(安全注意事项，合并两版去重) → 七(常见问题，新增 `.pub` 目录陷阱行)；全部交叉引用（"详见第五节"等）同步改为新编号；`adb_auth_mgr.py` 补子命令总表。
 - **`adb_auth_mgr.py export` 目录名诊断**：Windows 会把纯扩展名文件名（如 `.pub`）解析成目录，对目录 `open(w)` 报 `PermissionError`。`cmd_export` 现在：目标是目录时直接给出明确错误与示例文件名；`PermissionError` 时提示避免纯扩展名文件名。不再抛裸 traceback。

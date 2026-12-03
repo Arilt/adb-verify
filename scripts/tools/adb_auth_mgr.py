@@ -28,6 +28,8 @@ adb_auth_mgr.py - ADB 信任主机授权管理工具
 import argparse
 import base64
 import hashlib
+import time
+
 import os
 import re
 import subprocess
@@ -504,8 +506,27 @@ def cmd_remove(args):
                "chmod 640 %s && chcon u:object_r:adb_keys_file:s0 %s && sync && "
                "rm -f /data/local/tmp/adb_keys.new" %
                (KEYS_PATH, KEYS_PATH, KEYS_PATH, KEYS_PATH))
+    # 同步清理临时授权存储（框架的 always-allow 记录），否则临时授权仍然有效
+    su(serial, "test -f %s && sed -i /%s/d %s && sync" %
+       (TEMP_KEYS_PATH, target[:16], TEMP_KEYS_PATH))
     su(serial, "setprop ctl.restart adbd")
-    print("[OK] 已移除指定公钥并重启 adbd。")
+    # 复验：system_server 内存中持有整个"已确认公钥集合"，adbd 重启时会把
+    # 集合里的所有公钥重新落盘（实测即使对应 PC 未连接也会发生）。
+    # 只有重启手机才能清掉框架内存；文件层面删除只是必要条件。
+    revived = False
+    for _ in range(10):
+        time.sleep(2)
+        if target in [key_id(r) for _, _, r in get_permanent(serial)]:
+            revived = True
+            break
+    if revived:
+        print("[!] 警告：该公钥在 adbd 重启后被框架重新写回 adb_keys / adb_temp_keys.xml。")
+        print("[!] 原因：system_server 内存中仍持有已确认公钥集合（无需该 PC 在线）。")
+        print("[!] 彻底撤销：请重启手机（清空框架内存）后重新执行 remove，再校验。")
+        print("[!] 注：若该公钥在 /data/adb/adb_pubkey.txt 公钥源中，还需先从源中删除，")
+        print("[!]   否则开机兜底脚本 99-adb-auto.sh 会在每次开机把它补回。")
+    else:
+        print("[OK] 已移除指定公钥并重启 adbd，复验通过。")
 
 
 # ---------- 主入口 ----------
