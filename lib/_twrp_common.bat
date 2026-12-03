@@ -205,8 +205,16 @@ if not defined PUB_SRC (
 
 %ADB% -s %TWRP_DEV% shell "mkdir -p /data/local/tmp" >nul 2>&1
 set "TWRP_DIR=%~dp0..\scripts\twrp"
-%ADB% -s %TWRP_DEV% push "%TWRP_DIR%\twrp_auth.sh" /data/local/tmp/twrp_auth.sh
-if errorlevel 1 (
+rem --- ensure LF line endings: CRLF breaks Android/TWRP sh (unexpected 'in' / inaccessible) ---
+set "SH_SRC=%TWRP_DIR%\twrp_auth.sh"
+set "SH_PUSH=%SH_SRC%"
+set "SH_LF_TMP=%TEMP%\twrp_auth_lf_%RANDOM%.sh"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$b=[IO.File]::ReadAllBytes('%SH_SRC%'); $o=New-Object System.Collections.Generic.List[byte]; for($i=0;$i -lt $b.Length;$i++){ if($b[$i] -ne 13){ $o.Add($b[$i]) } }; [IO.File]::WriteAllBytes('%SH_LF_TMP%',$o.ToArray())" >nul 2>&1
+if not errorlevel 1 if exist "%SH_LF_TMP%" set "SH_PUSH=%SH_LF_TMP%"
+%ADB% -s %TWRP_DEV% push "%SH_PUSH%" /data/local/tmp/twrp_auth.sh
+set "SH_RC=%errorlevel%"
+if exist "%SH_LF_TMP%" del "%SH_LF_TMP%" >nul 2>&1
+if not "%SH_RC%"=="0" (
     echo [ERROR] push twrp_auth.sh Ê§°Ü¡£
     exit /b 1
 )

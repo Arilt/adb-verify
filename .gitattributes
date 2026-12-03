@@ -2,3 +2,8 @@
 # Without this, core.autocrlf=true may rewrite line endings and break the encoding.
 *.bat -text
 *.ps1 -text
+
+# Shell scripts run on the device (Android/TWRP sh). They MUST stay LF:
+# CRLF leaves a trailing \r on every line -> "syntax error: unexpected 'in'"
+# and paths like /data/.../adb_keys\r -> "inaccessible or not found".
+*.sh text eol=lf
