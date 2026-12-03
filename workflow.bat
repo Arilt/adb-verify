@@ -100,6 +100,24 @@ goto :wait_loop
 :wait_done
 echo.
 
+rem ================= 2.5 验收：开机兜底是否已自动固化 =================
+rem TWRP 阶段已安装 99-adb-auto.sh（install-autoboot）；开机后由 Magisk 自动完成
+rem adb_enabled=1 / persist=mtp,adb / 5555。此处只读验收：三项全达标则跳过阶段 3/4。
+set "SYS_OK=1"
+set "P1=" & set "P2=" & set "P3="
+for /f "delims=" %%a in ('%ADB% -s %DEV% shell getprop persist.sys.usb.config 2^>nul') do set "P1=%%a"
+for /f "delims=" %%a in ('%ADB% -s %DEV% shell getprop service.adb.tcp.port 2^>nul') do set "P2=%%a"
+for /f "delims=" %%a in ('%ADB% -s %DEV% shell getprop sys.usb.state 2^>nul') do set "P3=%%a"
+echo !P1! | find /i "mtp" >nul || set "SYS_OK=0"
+echo !P2! | find "5555" >nul || set "SYS_OK=0"
+echo !P3! | find /i "adb" >nul || set "SYS_OK=0"
+if "%SYS_OK%"=="1" (
+    echo [OK] 开机兜底已自动完成固化：persist.sys.usb.config=!P1!  5555=!P2!  sys.usb.state=!P3!
+    echo [i] 跳过阶段 3/4（如需强制重固化，单独运行 scripts\system\usb-mtp-adb.bat）。
+    goto :phase5
+)
+echo [i] 开机兜底未完全生效（persist=!P1!  port=!P2!  state=!P3!），执行阶段 3/4 幂等修复。
+
 rem ================= 3 USB =================
 :phase3
 echo ------------------------------------------------------------
@@ -129,6 +147,7 @@ if errorlevel 1 (
 )
 
 rem ================= 5 =================
+:phase5
 echo.
 echo ------------------------------------------------------------
 echo  [阶段 5/6] 无线连接：adb connect 5555

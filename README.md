@@ -63,12 +63,14 @@ adb-verify/
 |---|---|---|
 | 1/6 | TWRP 引导（解密+写公钥+usb config+模式A） | `scripts\twrp\twrp-bootstrap.bat` |
 | 2/6 | 自动重启进系统并轮询等待 adb 就绪 | （内置） |
-| 3/6 | USB 固化 mtp,adb + 安装开机脚本 | `scripts\system\usb-mtp-adb.bat` |
+| 2.5 | **验收**：只读检查 `persist.sys.usb.config` 含 mtp、`service.adb.tcp.port`=5555、`sys.usb.state` 含 adb；三项全达标（开机兜底已自动固化）则**跳过阶段 3/4**，否则照常执行 | （内置） |
+| 3/6 | USB 固化 mtp,adb + 安装开机脚本（幂等修复，兜底未生效时才会跑到） | `scripts\system\usb-mtp-adb.bat` |
 | 4/6 | 认证固化模式 A | `scripts\system\adb-auth-a.bat` |
 | 5/6 | 连接无线 adb 5555 | `scripts\tools\wifi-adb.bat` |
 | 6/6 | scrcpy 投屏（Y/N 询问） | `scripts\tools\cast.bat` |
 
 - 设备**已在系统态**时，阶段 1/2 自动跳过，从阶段 3 开始，可重复执行。
+- 阶段 2.5 验收通过（开机兜底 `99-adb-auto.sh` 已自动完成固化）时，阶段 3/4 整体跳过——TWRP 阶段的 `install-autoboot` + Magisk 开机兜底已覆盖其写入职责，开机后脚本仅保留验收与幂等修复价值。
 - 密码处理与 `twrp-bootstrap.bat` 相同（`scripts\twrp\twrp_secret.json` / 运行时隐藏输入）。
 - 任一阶段失败即中止并提示排查方向。
 
