@@ -42,6 +42,13 @@ if errorlevel 1 (
 echo.
 echo [*] 正在解密 data 主用户（twrp decrypt）...
 %ADB% -s %TWRP_DEV% shell twrp decrypt %TWRP_PASS%
+rem --- decrypt triggers a storage rescan that can drop adbd briefly; stabilize ---
+call "%~dp0..\..\lib\_twrp_common.bat" :wait_device 30
+if errorlevel 1 (
+    echo [ERROR] 解密后设备未重新上线，已中止。
+    if not defined WF_NOPAUSE pause
+    exit /b 1
+)
 rem --- 4) second user check + optional unlock (before strict check) ---
 echo.
 echo [*] 检测是否存在第二用户（用户10 / 分身空间）...
@@ -58,6 +65,7 @@ if "%HAS_USER2%"=="1" (
             echo [*] 正在解密第二用户（twrp decrypt）...
             %ADB% -s %TWRP_DEV% shell twrp decrypt %TWRP_PASS2%
             echo [i] 第二用户解锁命令已执行。
+            call "%~dp0..\..\lib\_twrp_common.bat" :wait_device 30
         )
     ) else (
         echo [i] 已跳过第二用户解锁，继续后续流程。
