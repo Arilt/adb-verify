@@ -13,12 +13,25 @@ if errorlevel 1 (
 rem ==== locate scrcpy: standalone scrcpy\ folder, separated from platform-tools ====
 set "SCRCPY_DIR=%~dp0..\..\scrcpy"
 set "SCRCPY=%SCRCPY_DIR%\scrcpy.exe"
-if not exist "%SCRCPY%" (
-    if exist "%~dp0..\..\platform-tools\scrcpy.exe" (
+set "LEGACY_DIR=%~dp0..\..\platform-tools"
+if exist "%LEGACY_DIR%\scrcpy.exe" (
+    if not exist "%SCRCPY_DIR%" mkdir "%SCRCPY_DIR%"
+    if not exist "%SCRCPY%" (
         echo [i] Found legacy scrcpy in platform-tools, migrating to standalone folder...
-        if not exist "%SCRCPY_DIR%" mkdir "%SCRCPY_DIR%"
-        copy /Y "%~dp0..\..\platform-tools\scrcpy*" "%SCRCPY_DIR%\" >nul 2>&1
+        copy /Y "%LEGACY_DIR%\scrcpy.exe" "%SCRCPY_DIR%\" >nul 2>&1
     )
+    rem A scrcpy.exe alone is not runnable: copy missing runtime DLLs and server.
+    rem Only missing files are copied so a newer downloaded DLL is never overwritten.
+    set "_MIGRATED_FILES=0"
+    for %%F in ("%LEGACY_DIR%\SDL*.dll" "%LEGACY_DIR%\av*.dll" "%LEGACY_DIR%\sw*.dll" "%LEGACY_DIR%\libusb*.dll" "%LEGACY_DIR%\libwinpthread*.dll") do if not exist "%SCRCPY_DIR%\%%~nxF" (
+        copy /Y "%%~fF" "%SCRCPY_DIR%\" >nul 2>&1
+        set /a _MIGRATED_FILES+=1
+    )
+    for %%F in ("%LEGACY_DIR%\scrcpy-server*") do if not exist "%SCRCPY_DIR%\%%~nxF" (
+        copy /Y "%%~fF" "%SCRCPY_DIR%\" >nul 2>&1
+        set /a _MIGRATED_FILES+=1
+    )
+    if !_MIGRATED_FILES! GTR 0 echo [i] Migrated !_MIGRATED_FILES! missing runtime files from platform-tools.
 )
 if not exist "%SCRCPY%" (
     echo.

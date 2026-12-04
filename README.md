@@ -364,7 +364,7 @@ cast.bat 192.168.1.100    rem 已知 IP 时直接指定（此时跳过有线优�
 **依赖**：adb（自动确保）、scrcpy（缺失时按 Y 自动下载最新版到独立目录 `scrcpy\`）。
 
 **注意事项**：
-- 若缺少 `scrcpy\scrcpy.exe`，脚本会提示并在你输入 Y 后调用 `_download_scrcpy.ps1` 从 GitHub 下载最新版 Windows 64 位 scrcpy 并解压到 `scrcpy\`；旧版位于 `platform-tools\` 的 scrcpy 会自动迁移到该独立目录。选择 N 则退出并给出手动下载地址。
+- 若缺少 `scrcpy\scrcpy.exe`，脚本会提示并在你输入 Y 后调用 `_download_scrcpy.ps1` 从 GitHub 下载最新版 Windows 64 位 scrcpy 并解压到 `scrcpy\`；旧版位于 `platform-tools\` 的 scrcpy 会自动迁移到该独立目录，同时补齐缺失的 SDL/FFmpeg 运行库 DLL 与 `scrcpy-server`（只补缺失文件，不覆盖新版本）；这一修复对已经迁移过、但缺少 DLL 的目录同样生效。选择 N 则退出并给出手动下载地址。
 - 投屏退出后自动恢复调用方控制台代码页，避免工作流后续中文乱码。
 - 投屏窗口关闭不影响设备；`--stay-awake` 使投屏期间设备保持唤醒。
 
