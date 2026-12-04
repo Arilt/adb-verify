@@ -72,9 +72,11 @@ echo [*] 校验解密状态...
 call "%~dp0..\..\lib\_twrp_common.bat" :check_decrypted
 if errorlevel 1 (
     echo.
-    echo [WARN] 目录级校验未通过。若 TWRP 屏幕显示 Data 分区已成功解密，
-    echo [WARN] 多为双用户场景：用户0成功、用户10失败造成的视图判定偏差。
-    echo [WARN] 也可能是密码错误，或 TWRP 对 FBE 支持不佳。
+    if "%HAS_USER2%"=="1" (
+        echo [WARN] 目录级校验未通过。若 TWRP 屏幕显示 Data 分区已成功解密，
+        echo [WARN] 多为双用户场景：用户0成功、用户10失败造成的视图判定偏差。
+        echo [WARN] 也可能是密码错误，或 TWRP 对 FBE 支持不佳。
+    )
     set "CONTINUE_ANYWAY="
     set /p "CONTINUE_ANYWAY=是否仍继续写入公钥等后续步骤？[Y/N，默认 N]: "
     if /i "!CONTINUE_ANYWAY!"=="Y" (

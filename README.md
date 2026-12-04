@@ -26,6 +26,7 @@ adb-verify/
 ├─ lib/                       【内部辅助】被上层脚本调用，一般无需手动运行
 │  ├─ _ensure_adb.bat           adb 定位/自动下载的统一入口（platform-tools 落在项目根）
 │  ├─ _download_adb.ps1         下载并解压 Google platform-tools
+│  ├─ _download_scrcpy.ps1      下载最新版 Windows scrcpy 到独立目录 scrcpy\
 │  ├─ _twrp_common.bat          TWRP 公共逻辑（设备检测/密码获取/解密校验/推送）
 │  └─ _twrp_secret.ps1          密码读取辅助（读 json / 隐藏交互输入，纯 ASCII 兼容 PS 5.1）
 ├─ scripts/
@@ -43,13 +44,14 @@ adb-verify/
 │     ├─ adb_auth_mgr.py          核心 Python 工具（list / verify / add / export / remove）
 │     ├─ adb-auth-mgr.bat         Python 工具的菜单式包装（双击即用）
 │     ├─ wifi-adb.bat             一键连接无线 adb（5555 端口）
-│     └─ cast.bat                 一键无线 adb + scrcpy 投屏
+│     └─ cast.bat                 一键投屏（有线优先，缺 scrcpy 时按 Y 自动下载）
 ├─ .pub/                      示例公钥目录（可放待授权的 *.pub 文件）
-├─ platform-tools/            adb.exe、fastboot.exe、scrcpy.exe 等（可缺失，会自动补装到根目录）
+├─ platform-tools/            adb.exe、fastboot.exe 等（可缺失，会自动补装到根目录）
+├─ scrcpy/                    scrcpy.exe 及 DLL/server（与 adb 分离；缺失时 cast.bat 按 Y 自动下载最新版）
 └─ adb_auth_backups/          写入授权前的自动备份目录（首次 add 后生成）
 ```
 
-说明：`.gitignore` 默认忽略 `platform-tools/*`、`.pub/*`、`__pycache__/*`、`twrp_secret.json`（任意层级），因此通过 Git 分发时这些目录/文件不会随仓库传输——这正是脚本内置 adb 自动下载、以及密码文件不落库的原因。
+说明：`.gitignore` 默认忽略 `platform-tools/*`、`scrcpy/*`、`.pub/*`、`__pycache__/*`、`twrp_secret.json`（任意层级），因此通过 Git 分发时这些目录/文件不会随仓库传输——这正是脚本内置 adb / scrcpy 自动下载、以及密码文件不落库的原因。
 
 
 ### 1.1 ADB 公钥与授权列表（adb_keys）
@@ -80,7 +82,7 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 | bat 文件编码 | **GBK + CRLF**（适配中文 Windows 的 cmd 936 代码页）。所有 `.bat` 均为该格式，`.gitattributes` 已锁定禁止转换；**请用记事本/VS Code 按 GBK 保存**，若另存为 UTF-8 会出现乱码或命令被拆散（详见常见问题） |
 | Python | Python 3（仅 `adb_auth_mgr.py` / `adb-auth-mgr.bat` 需要） |
 | adb | **无需预先安装**——脚本会自动检测，缺失则自动下载到本目录 `platform-tools\` |
-| scrcpy | 仅 `cast.bat` 投屏需要；需放在 `platform-tools\scrcpy.exe`（不参与自动下载） |
+| scrcpy | **无需预先安装**——仅 `cast.bat` 投屏需要，缺失时按 Y 自动下载最新版到 `scrcpy\`（与 `platform-tools\` 分离） |
 | 设备 | 已开启 USB 调试；`adb devices` 显示 `device` |
 | 设备 root | **写入/移除授权需要 root**（`add`、`remove`、`adb-auth-a/b`）；`list`、`verify`、`export` 不需要 |
 
@@ -348,21 +350,22 @@ wifi-adb.bat 192.168.1.100    rem 已知 IP 时可跳过自动探测
 
 ### 3.9 `cast.bat` —— 一键投屏
 
-**功能**：建立无线 adb 连接后启动 scrcpy 投屏（限宽 1080、保持屏幕常亮）。
+**功能**：启动 scrcpy 投屏（限宽 1080、保持屏幕常亮）。**设备选择优先级**：① 显式指定的 IP → ② USB 有线设备 → ③ 已连接的无线设备 → ④ 经 USB 探测手机 IP 后无线连接。有线连接存在时优先使用有线投屏。
 
 **使用命令**：
 
 ```bat
 cast.bat
-cast.bat 192.168.1.100    rem 已知 IP 时直接指定
+cast.bat 192.168.1.100    rem 已知 IP 时直接指定（此时跳过有线优先）
 ```
 
-**参数**：同 `wifi-adb.bat`（可选的第 1 个参数为手机 IP）。
+**参数**：可选的第 1 个参数为手机 IP；不传则自动按上述优先级选设备。
 
-**依赖**：`platform-tools\scrcpy.exe` 及其 DLL（**不在 adb 自动下载范围内**，需自行放入）、adb（自动确保）、无线 adb 可用。
+**依赖**：adb（自动确保）、scrcpy（缺失时按 Y 自动下载最新版到独立目录 `scrcpy\`）。
 
 **注意事项**：
-- 若缺少 scrcpy.exe 会明确报错并提示放置位置，不会静默失败。
+- 若缺少 `scrcpy\scrcpy.exe`，脚本会提示并在你输入 Y 后调用 `_download_scrcpy.ps1` 从 GitHub 下载最新版 Windows 64 位 scrcpy 并解压到 `scrcpy\`；旧版位于 `platform-tools\` 的 scrcpy 会自动迁移到该独立目录，同时补齐缺失的 SDL/FFmpeg 运行库 DLL 与 `scrcpy-server`（只补缺失文件，不覆盖新版本）；这一修复对已经迁移过、但缺少 DLL 的目录同样生效。选择 N 则退出并给出手动下载地址。
+- 投屏退出后自动恢复调用方控制台代码页，避免工作流后续中文乱码。
 - 投屏窗口关闭不影响设备；`--stay-awake` 使投屏期间设备保持唤醒。
 
 ---
@@ -474,6 +477,8 @@ rem 此后 %ADB% 即为 adb.exe 的完整路径
   下载后解压到项目根目录 `platform-tools\` 并赋予可执行权限。
 - **下载失败**：脚本打印明确错误（含失败原因、手动下载地址、目标目录），并以非 0 退出码结束；不会静默失败。
   手动补救：下载对应 zip，把里面的 `platform-tools` 文件夹放到本目录，或设置 `ADB_BIN` 指向已有的 adb。
+
+**scrcpy 自动下载细节**：`cast.bat` 检测不到 `scrcpy\scrcpy.exe` 时询问是否下载；输入 Y 后调用 `_download_scrcpy.ps1`，先从 GitHub API（`https://api.github.com/repos/Genymobile/scrcpy/releases/latest`）取最新版本号，再下载对应 `scrcpy-win64-vX.Y.Z.zip`（可用 `-ZipUrl` 指定固定版本），解压后的 exe / DLL / server 全部落到独立目录 `scrcpy\`，与 `platform-tools\` 分离，避免 adb 自动下载时被覆盖。手动补救：从 `https://github.com/Genymobile/scrcpy/releases/latest` 下载 win64 zip 并解压到 `scrcpy\`。
 
 ---
 
@@ -665,7 +670,8 @@ python adb_auth_mgr.py list
 | 提示 `adb not found`，随后自动下载 | 正常流程；网络不通时会打印手动下载地址，请按提示操作 |
 | `more than one device/emulator` | 多设备在线，用 `--serial` 指定目标 |
 | `写入授权存储需要 root` | 设备未 root 或 shell 未取得 `su` |
-| `cast.bat` 报缺少 scrcpy.exe | scrcpy 不含在自动下载内，需自行放入 `platform-tools\` |
+| `cast.bat` 提示下载 scrcpy | 正常流程：输入 Y 自动下载最新版到 `scrcpy\`；网络不通时按提示手动下载 win64 zip 解压到该目录 |
+| 投屏结束后中文乱码 | 已修复：scrcpy 会切控制台代码页，`cast.bat` 退出时恢复原代码页；若仍出现请在 cmd 先执行 `chcp 936` |
 | 模式 B 切换后新密钥仍被拒 | 已在目标机型实测无效，属正常现象；运行 `adb-auth-a.bat` 切回 |
 | 开机后授权/无线调试丢失 | 部分 ROM 会重建 `adb_keys`；`add` 已同步 Magisk 开机公钥源，若仍丢失需检查开机脚本 |
 | `twrp-bootstrap.bat` 报设备 offline | ADB 通道未建立：确认手机在 TWRP、USB 为数据线、驱动正常，并在 TWRP 里开启 Enable ADB |

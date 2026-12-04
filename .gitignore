@@ -1,5 +1,6 @@
 .pub/*
 platform-tools/*
+scrcpy/*
 __pycache__/*
 adb_auth_backups/*
 twrp_secret.json
