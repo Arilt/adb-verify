@@ -28,6 +28,8 @@ adb_auth_mgr.py - ADB 信任主机授权管理工具
 import argparse
 import base64
 import hashlib
+import time
+
 import os
 import re
 import subprocess
@@ -45,6 +47,7 @@ LOCAL_ADB = os.path.join(_ROOT, "platform-tools", ADB_NAME)
 ADB = os.environ.get("ADB_BIN", LOCAL_ADB)
 KEYS_PATH = "/data/misc/adb/adb_keys"                 # 永久授权（明文文本）
 TEMP_KEYS_PATH = "/data/misc/adb/adb_temp_keys.xml"   # 临时授权（ABX 二进制 XML）
+PUB_PATH = "/data/adb/adb_pubkey.txt"              # 开机兜底公钥源（99-adb-auto.sh 每次开机整份追加到 adb_keys）
 PERSIST_PUB = "/data/adb/adb_pubkey.txt"              # Magisk 开机脚本的公钥源（若存在则同步）
 BACKUP_DIR = os.path.join(_ROOT, "adb_auth_backups")
 
@@ -163,8 +166,6 @@ def run_adb(argv, capture=True):
 
 
 def pick_device(requested=None):
-    if requested:
-        return requested
     r = run_adb(["devices"])
     out = r.stdout.decode("utf-8", "replace")
     found = []
@@ -172,6 +173,14 @@ def pick_device(requested=None):
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "device":
             found.append(parts[0])
+    if requested:
+        # 校验指定的 serial 确实在线，否则后续命令全部 "device not found"，
+        # 会被静默当成"读取结果为空"（例如拔掉数据线后仍传 USB 序列号）
+        if requested in found:
+            return requested
+        die("指定的 --serial %s 不在线（或未授权）。当前可用设备：%s\n"
+            "提示：USB 序列号只在数据线连接时存在；无线连接请用 IP:端口（如 10.0.0.143:5555），"
+            "或不传 --serial 自动选择。" % (requested, ", ".join(found) if found else "无"))
     if not found:
         die("没有处于 device 状态的设备。请先连接并授权 adb（adb devices 应显示 device）。")
     if len(found) > 1:
@@ -350,6 +359,80 @@ def cmd_verify(args):
               (os.path.basename(__file__), args.pubfile))
 
 
+def backup_raw(serial, remote_path, name):
+    """备份设备上任意文件（原始字节）到本地备份目录，返回本地路径；读取失败返回 None。"""
+    r = run_adb(["-s", serial, "exec-out", "su -c 'cat %s'" % remote_path])
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    local = os.path.join(BACKUP_DIR, "%s.%s.bak" % (name, ts))
+    with open(local, "wb") as f:
+        f.write(r.stdout)
+    return local
+
+
+def get_pub_source(serial):
+    """读取开机兜底公钥源，格式与 adb_keys 相同（明文每行一条）。"""
+    data = read_remote(serial, PUB_PATH)
+    if data is None:
+        return []
+    entries = []
+    for line in data.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        raw = decode_pub(parts[0]) if parts else None
+        if raw is None:
+            continue
+        entries.append((parts[0], " ".join(parts[1:]), raw))
+    return entries
+
+
+def local_key_ids():
+    """本机（运行本工具的 PC）的公钥 key_id 集合，用于 purge 识别"本机"。"""
+    ids = []
+    cand = os.path.join(os.path.expanduser("~"), ".android", "adbkey.pub")
+    if os.path.exists(cand):
+        with open(cand, "r", encoding="utf-8") as f:
+            parts = f.read().strip().split()
+        if parts:
+            raw = decode_pub(parts[0])
+            if raw is not None:
+                ids.append(key_id(raw))
+    return ids
+
+
+def grep_b64_in_file(serial, b64, remote_path):
+    """检查远程文件是否包含该公钥 base64 前缀。"""
+    r = run_adb(["-s", serial, "shell", "su -c 'grep -qF %s %s'" % (b64[:24], remote_path)])
+    return r.returncode == 0
+
+
+def del_lines_from_text_file(serial, b64, remote_path):
+    """从明文行文件中删除包含公钥 base64 前 24 字符的行。
+    用 grep -vF 过滤后 cat 回写原文件（保留 inode/属主/权限/SELinux 上下文），
+    避免 toybox sed 不支持自定义分隔符的问题。RC<=1 才回写（0=有保留行，1=全被删）。"""
+    prefix = b64[:24]
+    su(serial, "grep -vF '%s' %s > %s.purge 2>/dev/null; RC=$?; "
+               "if [ $RC -le 1 ]; then cat %s.purge > %s; fi; rm -f %s.purge"
+               % (prefix, remote_path, remote_path, remote_path, remote_path, remote_path))
+
+
+def clean_key_everywhere(serial, b64):
+    """从三层存储删除该公钥：adb_keys / adb_temp_keys.xml / adb_pubkey.txt。
+    临时存储是 ABX 二进制 XML（无行结构），无法按行手术删除——
+    含目标公钥时整体删除，框架会自动重建（永久授权不受影响）。"""
+    del_lines_from_text_file(serial, b64, KEYS_PATH)
+    su(serial, "chown system:shell %s && chmod 640 %s" % (KEYS_PATH, KEYS_PATH))
+    su(serial, "if grep -qF '%s' %s 2>/dev/null; then rm -f %s; fi"
+       % (b64[:24], TEMP_KEYS_PATH, TEMP_KEYS_PATH))
+    del_lines_from_text_file(serial, b64, PUB_PATH)
+    su(serial, "chown root:root %s && chmod 600 %s" % (PUB_PATH, PUB_PATH))
+    su(serial, "sync")
+
+
 def backup_keys(serial, perm):
     os.makedirs(BACKUP_DIR, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -456,13 +539,32 @@ def cmd_add(args):
 
 def cmd_export(args):
     serial = pick_device(args.serial)
-    perm = get_permanent(serial)
-    if not perm:
-        die("设备上没有永久授权公钥可导出。")
+    if args.temp:
+        # 临时授权（adb_temp_keys.xml）：ABX 中无注释字段，注释用指纹占位，
+        # 便于区分来源；公钥 base64 与永久授权格式一致，可直接用于 add
+        temp = get_temporary(serial)
+        if not temp:
+            die("设备上没有临时授权公钥可导出。")
+        entries = [(b64, "temp@%s" % adb_fingerprint(raw).replace(":", ""), raw)
+                   for b64, raw in temp]
+        note = "临时授权"
+    else:
+        entries = get_permanent(serial)
+        if not entries:
+            die("设备上没有永久授权公钥可导出。")
+        note = "永久授权"
+    perm = entries
     content = "\n".join(fmt_line(b, c) for b, c, r in perm) + "\n"
-    with open(args.outfile, "w", encoding="utf-8", newline="\n") as f:
-        f.write(content)
-    print("[OK] 已导出 %d 条公钥到: %s" % (len(perm), args.outfile))
+    if os.path.isdir(args.outfile):
+        die("导出失败：%s 是一个已存在的目录（Windows 会把纯扩展名的 .pub 解析成目录）。"
+            "请换一个显式文件名，例如：export adb_pubkeys.pub" % args.outfile)
+    try:
+        with open(args.outfile, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+    except PermissionError:
+        die("导出失败：无法写入 %s（权限被拒绝）。Windows 上请避免用纯扩展名（如 .pub）当文件名，"
+            "它可能已被解析为目录；请改用如 adb_pubkeys.pub 这类带主名的文件。" % args.outfile)
+    print("[OK] 已导出 %d 条%s公钥到: %s" % (len(perm), note, args.outfile))
 
 
 def cmd_remove(args):
@@ -486,6 +588,7 @@ def cmd_remove(args):
         die("未找到匹配项。请用序号或指纹前缀指定（见 list 输出）。")
 
     backup_keys(serial, perm)
+    entry = next(((b, c, r) for b, c, r in perm if key_id(r) == target), None)
     lines = [fmt_line(b, c) for b, c, r in perm if key_id(r) != target]
     content = "\n".join(lines) + ("\n" if lines else "")
     local_tmp = os.path.join(tempfile.gettempdir(), "adb_keys.rm.%d" % os.getpid())
@@ -497,8 +600,117 @@ def cmd_remove(args):
                "chmod 640 %s && chcon u:object_r:adb_keys_file:s0 %s && sync && "
                "rm -f /data/local/tmp/adb_keys.new" %
                (KEYS_PATH, KEYS_PATH, KEYS_PATH, KEYS_PATH))
+    # 同步清理临时授权存储与开机兜底公钥源（按公钥 base64 前缀匹配；
+    # 注意文件里只有 base64，不含 sha256 十六进制）
+    if entry:
+        b64 = entry[0]
+        if grep_b64_in_file(serial, b64, TEMP_KEYS_PATH):
+            su(serial, "rm -f %s" % TEMP_KEYS_PATH)
+            print("[i] 临时授权存储含该公钥，已整体删除（框架会自动重建）。")
+        pub = get_pub_source(serial)
+        if any(key_id(r) == target for _, _, r in pub):
+            bp = backup_raw(serial, PUB_PATH, "adb_pubkey")
+            if bp:
+                print("[i] 已备份公钥源到: %s" % bp)
+            del_lines_from_text_file(serial, b64, PUB_PATH)
+            print("[i] 已从开机公钥源 %s 删除该公钥（否则每次开机被补回）。" % PUB_PATH)
+        else:
+            print("[i] 开机公钥源中无该公钥，无需处理。")
+    su(serial, "chown system:shell %s && chmod 640 %s && sync" % (KEYS_PATH, KEYS_PATH))
     su(serial, "setprop ctl.restart adbd")
-    print("[OK] 已移除指定公钥并重启 adbd。")
+    # 复验：system_server 内存中持有整个"已确认公钥集合"，adbd 重启时会把
+    # 集合里的所有公钥重新落盘（实测即使对应 PC 未连接也会发生）。
+    # 只有重启手机才能清掉框架内存；文件层面删除只是必要条件。
+    revived = False
+    for _ in range(10):
+        time.sleep(2)
+        if target in [key_id(r) for _, _, r in get_permanent(serial)]:
+            revived = True
+            break
+    if revived:
+        print("[!] 警告：该公钥在 adbd 重启后被框架重新写回 adb_keys / adb_temp_keys.xml。")
+        print("[!] 原因：system_server 内存中仍持有已确认公钥集合（无需该 PC 在线）。")
+        print("[!] 彻底撤销：请重启手机（清空框架内存）后重新执行 remove，再校验。")
+        print("[!] 注：开机公钥源已同步处理；重启后若仍出现，检查该公钥是否被其他来源写入。")
+    else:
+        print("[OK] 已移除指定公钥并重启 adbd，复验通过。")
+
+
+def cmd_purge(args):
+    """彻底清除公钥：一次处理 永久(adb_keys) + 临时(adb_temp_keys.xml) + 公钥源(PUB) 三层。
+    框架内存（system_server 已确认集合）需重启手机清空，故提供 --reboot。"""
+    serial = pick_device(args.serial)
+    if not check_root(serial):
+        die("清除授权需要 root。")
+    perm = get_permanent(serial)
+    temp = get_temporary(serial)
+    pub = get_pub_source(serial)
+
+    pool = {}  # key_id -> {"b64", "tags": set(), "comment"}
+    for b, c, r in perm:
+        e = pool.setdefault(key_id(r), {"b64": b, "tags": set(), "comment": c})
+        e["tags"].add("永久")
+    for b, r in temp:
+        e = pool.setdefault(key_id(r), {"b64": b, "tags": set(), "comment": "temp"})
+        e["tags"].add("临时")
+    for b, c, r in pub:
+        e = pool.setdefault(key_id(r), {"b64": b, "tags": set(), "comment": c})
+        e["tags"].add("公钥源")
+    if not pool:
+        die("设备上没有任何公钥记录（永久/临时/公钥源均为空）。")
+
+    # 确定清除目标
+    if args.target == "all":
+        local_ids = set(local_key_ids())
+        if args.include_local:
+            targets = set(pool.keys())
+        elif local_ids:
+            targets = set(pool.keys()) - local_ids
+        else:
+            die("无法识别本机公钥（未找到 ~/.android/adbkey.pub）。\n"
+                "为避免误清本机导致开机后无法自动恢复授权，请指定指纹前缀，"
+                "或加 --include-local 明确表示连本机一起清除。")
+    else:
+        q = args.target.replace(":", "").lower()
+        targets = {k for k in pool if k.startswith(q)}
+        if not targets:
+            die("未找到匹配项：%s。请用 list / list --temp 查看指纹。" % args.target)
+
+    kept = set(pool.keys()) - targets
+    print("== 将清除 %d 条，保留 %d 条 ==" % (len(targets), len(kept)))
+    for k in sorted(targets):
+        e = pool[k]
+        fp = ":".join("%02X" % x for x in hashlib.sha256(base64.b64decode(e["b64"])).digest()[:4])
+        print("  [x] %s  %s  {%s}" % (fp, e["comment"] or "(无注释)", ",".join(sorted(e["tags"]))))
+    for k in sorted(kept):
+        e = pool[k]
+        fp = ":".join("%02X" % x for x in hashlib.sha256(base64.b64decode(e["b64"])).digest()[:4])
+        print("  [=] %s  %s  {%s}  (保留)" % (fp, e["comment"] or "(无注释)", ",".join(sorted(e["tags"]))))
+    if args.dry_run:
+        print("[i] --dry-run 预览模式，未做任何修改。")
+        return
+    if not targets:
+        print("[OK] 没有需要清除的公钥。")
+        return
+
+    # 备份三个存储
+    backup_keys(serial, perm)
+    for rp, name in ((TEMP_KEYS_PATH, "adb_temp_keys"), (PUB_PATH, "adb_pubkey")):
+        bp = backup_raw(serial, rp, name)
+        if bp:
+            print("[i] 已备份 %s 到: %s" % (rp, bp))
+
+    for k in sorted(targets):
+        clean_key_everywhere(serial, pool[k]["b64"])
+        fp = ":".join("%02X" % x for x in hashlib.sha256(base64.b64decode(pool[k]["b64"])).digest()[:4])
+        print("[OK] 已从 永久/临时/公钥源 三层清除: %s" % fp)
+
+    if args.reboot:
+        run_adb(["-s", serial, "reboot"], capture=False)
+        print("[OK] 已发送重启命令（清空框架内存）。开机后运行 list / list --temp 校验。")
+    else:
+        print("[!] 注意：system_server 内存中可能仍持有这些公钥（adbd 重启时会重新落盘）。")
+        print("[!] 请重启手机后运行 list 校验；或重新执行本命令并加 --reboot。")
 
 
 # ---------- 主入口 ----------
@@ -523,11 +735,21 @@ def main():
 
     pe = sub.add_parser("export", help="导出已信任公钥到本地文件")
     pe.add_argument("outfile", help="输出文件路径")
+    pe.add_argument("--temp", action="store_true",
+                    help="导出临时授权（adb_temp_keys.xml）而非永久授权")
     pe.set_defaults(func=cmd_export)
 
     pr = sub.add_parser("remove", help="移除指定公钥（谨慎）")
     pr.add_argument("by_index", help="list 中的序号，或指纹前缀")
     pr.set_defaults(func=cmd_remove)
+
+    pg = sub.add_parser("purge", help="彻底清除公钥（永久+临时+公钥源三层，谨慎）")
+    pg.add_argument("target", help="all（全部非本机，默认保留本机）或 指纹前缀")
+    pg.add_argument("--include-local", action="store_true",
+                    help="连本机公钥一起清除（公钥源清空后开机不再自动恢复授权）")
+    pg.add_argument("--reboot", action="store_true", help="清除后自动重启手机以清空框架内存")
+    pg.add_argument("--dry-run", action="store_true", help="仅预览将清除/保留的公钥，不修改")
+    pg.set_defaults(func=cmd_purge)
 
     args = p.parse_args()
     args.func(args)
