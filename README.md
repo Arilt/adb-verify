@@ -504,9 +504,11 @@ rem 此后 %ADB% 即为 adb.exe 的完整路径
 | `:pick_device` | 挑选状态为 `recovery`（或退而求其次 `device`）的设备，回传 `%TWRP_DEV%` / `%TWRP_STATE%` |
 | `:get_password` | 获取主用户密码（第 2 位参数为命令行值），回传 `%TWRP_PASS%` / `%PASS_SOURCE%` |
 | `:get_password2` | 获取第二用户密码（读 `password2` 字段），回传 `%TWRP_PASS2%` / `%PASS2_SOURCE%` |
-| `:check_decrypted` | 多路径校验 data 已解密，失败时给明确提示并 `exit /b 1` |
-| `:check_user2` | 检测第二用户，回传 `%HAS_USER2%`（0/1） |
-| `:push_helper` | 推送 `twrp_auth.sh` 与本机公钥到 `/data/local/tmp` |
+| `:check_decrypted` | 多路径校验 data 已解密；无有效结果（含 adbd 短暂掉线）时自动等待重试最多 3 次，仍失败才报错 `exit /b 1` |
+| `:check_user2` | 检测第二用户，回传 `%HAS_USER2%`（0/1）；区分“无第二用户”（`USER2_NO`）与“检测无响应”（自动重试，3 次后按无第二用户继续并给出 WARN） |
+| `:push_helper` | 推送 `twrp_auth.sh` 与本机公钥到 `/data/local/tmp`；推送前先 `:wait_device` 确认设备在线 |
+| `:wait_device` | 按 `%TWRP_DEV%` 轮询 `adb devices`（recovery/device/sideload），直到设备重新上线或超时（参数为最长等待秒数，默认 60）；设备本就在线时静默返回 |
+| `:_push_file` | 单文件推送，失败后 `:wait_device` 等待设备重新上线并自动重试一次 |
 
 注意：通过 `call file.bat :label [args]` 调用时，`%1` 是 label 名本身，真参数从 `%2` 起。脚本头部用 `goto %~1` 分发（不能用 `goto :eof`，否则 label 代码体不执行）。
 
@@ -551,15 +553,17 @@ _ensure_adb（定位/下载 adb）
   → :pick_device（选 recovery 设备）
   → :get_password（主用户：参数 > json.password > 交互输入）
   → adb shell twrp decrypt <主密码>（解密 data 用户0，会话级）
-  → :check_user2（检测是否存在用户10）
+  → :wait_device（等通道稳定——decrypt 触发存储重扫可能让 adbd 短暂掉线）
+  → :check_user2（检测是否存在用户10；无响应自动重试）
       → 存在则询问是否解锁第二用户
           → Y：:get_password2（json.password2 / 参数2 / 交互）
                  → adb shell twrp decrypt <第二密码>
           → N：跳过
-  → :check_decrypted（多路径校验 data 已挂载）
+  → :check_decrypted（多路径校验 data 已挂载；无有效结果自动重试）
       → 失败且检测到双用户：询问是否仍继续（默认 Y）
       → 失败且单用户：报错中止
-  → :push_helper（push twrp_auth.sh + 本机公钥）
+  → :push_helper（先 :wait_device 确认设备在线——decrypt/存储重扫可能让 adbd 短暂掉线）
+      → 三个文件均经 :_push_file 推送，失败自动等待重试一次
   → twrp_auth.sh install-key（写 adb_keys，640 system:shell + 标签）
   → twrp_auth.sh config（persist.sys.usb.config=adb，无线 adb 5555）
   → twrp_auth.sh a（安全默认：密钥认证）
