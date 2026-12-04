@@ -15,6 +15,9 @@ rem IMPORTANT: deliberately does NOT use setlocal, so ADB propagates
 rem            back to the calling batch file.
 rem ============================================================
 
+rem Caller may already have resolved adb for the whole workflow.
+if defined WF_ADB_READY if defined ADB exit /b 0
+
 set "ADB="
 
 rem --- 1) Explicit override: ADB_BIN (file path or directory) ----------

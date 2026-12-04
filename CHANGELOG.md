@@ -24,6 +24,11 @@
 
 ### Changed
 
+- **系统态工作流去重（①②③）**：
+  - 阶段 3.5 合并进阶段 4：`adb-auth-a.bat` 自己负责“先固化公钥 → 再切模式 A”，工作流不再单独调用 `ensure-local`；单独运行该脚本时守卫仍在。
+  - 删除 `adb-auth-a.bat` 末尾的 IP 探测与 `adb connect`：无线连接统一由阶段 5 的 `wifi-adb.bat` 处理（原逻辑在 adbd 刚重启时探测经常失败且无人使用）。
+  - 三个门控环境变量去掉重复调用：`WF_ADB_READY`（`_ensure_adb.bat` 直接复用已解析的 `%ADB%`）、`WF_DEV`（`:pick_device` 复用已发现的 serial）、`WF_KEY_ENSURED`（阶段 4 成功后 `wifi-adb.bat` / `cast.bat` 跳过重复 `ensure-local`）。子脚本单独运行时变量不存在，行为不变。
+  - 系统态一次工作流中 `ensure-local` 调用从 4 次降为 1 次，adb 定位从 5 次降为 1 次，设备扫描从 3 次降为 1 次，无线 connect 从 2~3 次降为 1 次。
 - **`cast.bat` 投屏智能化 + scrcpy 自动下载 + 有线优先**：scrcpy 改为独立目录 `scrcpy\`（与 adb 的 `platform-tools\` 分离，避免被 adb 自动下载覆盖）；检测不到时提示并在输入 Y 后调用新增的 `_download_scrcpy.ps1`——经 GitHub API 取最新版本号、下载 `scrcpy-win64-vX.Y.Z.zip`、解压 exe/DLL/server 到 `scrcpy\`，旧版位于 `platform-tools\` 的 scrcpy 自动迁移过来，并补齐迁移时遗漏的 SDL/FFmpeg 运行库 DLL 与 `scrcpy-server`（只补缺失文件，已迁移但缺 DLL 的目录也会自动修复，避免报 `avformat-63.dll` / `SDL3.dll` 等找不到；迁移提示文字不使用 `file(s)`，避免 `)` 提前闭合 cmd 括号块并报“此时不应有 from”）。设备选择改为 显式 IP → USB 有线 → 已连接无线 → USB 探测 IP 后无线，有线优先。`.gitignore` 增加 `scrcpy/*`；README 同步更新目录树、依赖表、3.9 节与 FAQ。
 - **`remove` 三层撤销 + 两处清理 bug 修复**：撤销一台电脑的授权只删 `adb_keys` 不够，公钥实际存在于三层——永久授权、框架临时授权、内存中的已确认公钥集合；adbd 重启时框架会把内存集合整体重新落盘（受控实验复现 3 次）。修复：① 临时授权层原用 sha256 十六进制前缀匹配，但临时层里只有公钥 base64，从未匹配成功——改用 `grep -vF` 过滤 + `cat` 回写原文件（保留 inode/属主/权限/SELinux 上下文）并自动清理临时层与公钥源层（各层先备份）；② toybox sed 不支持自定义分隔符导致按 base64 前缀删行失败，已一并替换；③ 补齐公钥源层（缺失会导致每次开机被开机脚本补回）。重启 adbd 后自动复验（最多 20s 轮询），检测到框架复活时打印明确警告与正确流程。README 补三层结构表与正确撤销流程。
 - **`pick_device` serial 校验**：指定的 `--serial` 不在线时（典型场景：拔掉数据线后仍传 USB 序列号，实际只剩无线设备），原先不做校验，所有 `adb -s` 命令报 `device not found` 却被静默当作"读取结果为空"显示"0 条"。现在校验 serial 必须在 `adb devices` 列表中，否则明确报错并列出可用设备、提示无线连接应使用 `IP:端口`。

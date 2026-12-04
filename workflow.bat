@@ -7,7 +7,7 @@ rem (see README.md)
 rem [1/6] TWRP scripts\twrp\twrp-bootstrap.bat + + usb config + A
 rem [2/6] adb reboot
 rem [3/6] USB scripts\system\usb-mtp-adb.bat mtp,adb + 99-adb-auto.sh
-rem [4/6] scripts\system\adb-auth-a.bat A
+rem [4/6] scripts\system\adb-auth-a.bat = pubkey + A
 rem [5/6] scripts\tools\wifi-adb.bat 5555 adb
 rem [6/6] ( ) scripts\tools\cast.bat scrcpy
 rem
@@ -31,6 +31,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+set "WF_ADB_READY=1"
 
 rem ---- ----
 set "STATE="
@@ -42,12 +43,13 @@ for /f "tokens=1,2 skip=1" %%a in ('%ADB% devices 2^>nul') do (
     if not "%%b"=="unauthorized" if not "%%b"=="offline" set "DEV=%%a"
     if "%%b"=="unauthorized" set "UNAUTH=1"
 )
+if defined DEV set "WF_DEV=%DEV%"
 if not defined STATE (
     echo [ERROR] 未检测到可用设备（无 recovery / device 状态）。
     echo [ERROR] 请检查 USB 连接，或先让手机进入 TWRP / 系统后重试。
     if defined UNAUTH (
         echo [ERROR] 设备当前为 unauthorized：请在手机上点“确定”授权本机 adb。
-        echo [ERROR] 本次只需点“确定”，工作流阶段 3.5 会自动固化公钥，重启后无需再点。
+        echo [ERROR] 本次只需点“确定”，工作流阶段 4 会自动固化公钥，重启后无需再点。
     )
     %ADB% devices
     pause
@@ -104,6 +106,7 @@ for /f "tokens=1,2 skip=1" %%a in ('%ADB% devices 2^>nul') do (
 < NUL set /p =. 
 goto :wait_loop
 :wait_done
+set "WF_DEV=%DEV%"
 echo.
 
 rem ================= 2.5 验收：开机兜底是否已自动固化 =================
@@ -121,12 +124,13 @@ if "%SYS_OK%"=="1" (
     echo [OK] 开机兜底已自动完成固化：persist.sys.usb.config=!P1!  5555=!P2!  sys.usb.state=!P3!
     echo [i] 跳过阶段 3/4（如需强制重固化，单独运行 scripts\system\usb-mtp-adb.bat）。
     echo.
-    echo [*] 阶段 3.5：确认本机公钥已固化（重启后免确认连接的关键）
+    echo [*] 阶段 4：确认本机公钥已固化（重启后免确认连接的关键）
     call "%~dp0lib\_ensure_local_auth.bat" "!DEV!"
     if errorlevel 1 (
         echo [WARN] 本机公钥固化失败，重启后可能无法直接 adb 连接。
     ) else (
         echo [OK] 本机公钥已固化到 adb_keys 与开机公钥源。
+        set "WF_KEY_ENSURED=1"
     )
     goto :phase5
 )
@@ -146,29 +150,10 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem ================= 3.5 本机公钥固化（必须在模式 A 重启 adbd 之前）=================
+rem ================= 4 认证固化（公钥 + 模式 A）=================
 echo.
 echo ------------------------------------------------------------
-echo  [阶段 3.5/6] 认证固化：写入本机公钥到 adb_keys 与开机公钥源
-echo ------------------------------------------------------------
-echo.
-echo [i] 场景：手机弹窗只点“确定”、未勾“一律允许”时，MIUI/HyperOS 只在内存中放行，
-echo [i]       adb_keys 不落盘，adbd 一重启就变 unauthorized。此处先固化再切模式。
-call "%~dp0lib\_ensure_local_auth.bat" "%DEV%"
-if errorlevel 1 (
-    echo.
-    echo [ERROR] 阶段 3.5 失败：本机公钥未固化。
-    echo [ERROR] 若继续切模式 A 并重启 adbd，当前电脑将变成 unauthorized。
-    echo [ERROR] 请先确认手机已授权本机 adb，再重跑本工作流。
-    pause
-    exit /b 1
-)
-echo [OK] 本机公钥已固化，后续 adbd 重启不会丢失授权。
-
-rem ================= 4 =================
-echo.
-echo ------------------------------------------------------------
-echo  [阶段 4/6] 认证固化：模式 A（密钥认证）
+echo  [阶段 4/6] 认证固化：先固化本机公钥，再切模式 A（密钥认证）
 echo ------------------------------------------------------------
 echo.
 call "%~dp0scripts\system\adb-auth-a.bat"
@@ -178,6 +163,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+set "WF_KEY_ENSURED=1"
 
 rem ================= 5 =================
 :phase5

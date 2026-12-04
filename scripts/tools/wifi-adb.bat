@@ -48,8 +48,12 @@ if %AUTH_TRIES% GTR 20 (
 timeout /t 3 /nobreak >nul
 goto :wait_auth
 :auth_ok
-call "%~dp0..\..\lib\_ensure_local_auth.bat" "%WIFI_DEV%"
-if errorlevel 1 echo [WARN] Local key persistence check failed; see adb_auth_mgr.py output.
+if defined WF_KEY_ENSURED (
+    echo [i] 本机公钥已由工作流固化，跳过重复检查。
+) else (
+    call "%~dp0..\..\lib\_ensure_local_auth.bat" "%WIFI_DEV%"
+    if errorlevel 1 echo [WARN] Local key persistence check failed; see adb_auth_mgr.py output.
+)
 :auth_done
 echo.
 %ADB% devices

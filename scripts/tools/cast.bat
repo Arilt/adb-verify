@@ -67,7 +67,7 @@ if "%IP%"=="" (
     for /f "tokens=1,2" %%a in ('%ADB% devices 2^>nul ^| findstr "device$" ^| findstr /v ":5555"') do set "USB_DEV=%%a"
     if not "!USB_DEV!"=="" (
         echo [i] 优先使用有线设备投屏: !USB_DEV!
-        call "%~dp0..\..\lib\_ensure_local_auth.bat" "!USB_DEV!"
+        if not defined WF_KEY_ENSURED call "%~dp0..\..\lib\_ensure_local_auth.bat" "!USB_DEV!"
         echo [*] Starting scrcpy on wired device !USB_DEV! ...
         "%SCRCPY%" -s !USB_DEV! --max-size=1080 --stay-awake
         chcp %_CAST_OLD_CP% >nul 2>&1
@@ -96,7 +96,7 @@ if "%IP%"=="" (
 :have_ip
 echo [*] Phone IP: %IP%
 %ADB% connect %IP%:%PORT% >nul 2>&1
-call "%~dp0..\..\lib\_ensure_local_auth.bat" "%IP%:%PORT%"
+if not defined WF_KEY_ENSURED call "%~dp0..\..\lib\_ensure_local_auth.bat" "%IP%:%PORT%"
 echo [*] Starting scrcpy on %IP%:%PORT% ...
 "%SCRCPY%" -s %IP%:%PORT% --max-size=1080 --stay-awake
 chcp %_CAST_OLD_CP% >nul 2>&1
