@@ -169,6 +169,7 @@ if errorlevel 2 goto :finish
 call "%~dp0scripts\tools\cast.bat"
 
 :finish
+chcp 936 >nul
 echo.
 echo ============================================================
 echo  工作流结束。当前设备状态：
