@@ -33,6 +33,7 @@ adb-verify/
 │  ├─ twrp/                   【TWRP 阶段】手机停在 recovery 时使用
 │  │  ├─ twrp-bootstrap.bat       在 recovery 中启用 ADB 的一键引导（解密+写公钥+配置+开机兜底安装）
 │  │  ├─ twrp_auth.sh             手机端认证/授权逻辑（install-key/a/b/config/install-autoboot/status）
+│  │  ├─ twrp-keys.bat            【TWRP】公钥读取/导出/移除（包装 adb_auth_mgr.py --twrp，双击默认 list）
 │  │  ├─ twrp_secret.example.json 密码模板（password 主用户 / password2 第二用户）
 │  │  └─ twrp_secret.json         真实密码文件（运行时生成，已被 git 忽略）
 │  ├─ system/                 【系统阶段】手机已开机进系统时使用
@@ -163,6 +164,11 @@ scripts\twrp\twrp-bootstrap.bat 222222
 | `export` | 导出已信任公钥到本地文件（`--temp` 导出临时授权） | 否 |
 | `remove` | 移除指定公钥（自动清理 永久+临时+公钥源 三层并复验） | 是 |
 | `purge` | **彻底清除公钥**（永久+临时+公钥源三层，默认保留本机） | 是 |
+
+**TWRP 模式（`--twrp`）**：设备处于 recovery（TWRP）时，adb shell 本身即 root（无需 su），
+可对同一套存储（`adb_keys` / `adb_temp_keys.xml` / 公钥源）执行 list / verify / export / remove / purge。
+前提：data 已解密（`twrp decrypt`），否则工具报错并提示先解密。与系统态的差异：
+接受 recovery 状态设备；无需 adbd 重启与"框架内存复活"复验（TWRP 无 system_server）。日常用 `scripts\twrp\twrp-keys.bat` 包装（详见 4.7 节）。
 
 **`purge`（彻底清除）**：公钥实际存在于 4 层——① `adb_keys`（永久）、② `adb_temp_keys.xml`（临时，
 ABX 二进制 XML）、③ `/data/adb/adb_pubkey.txt`（开机公钥源，`99-adb-auto.sh` 每次开机整份追加回
@@ -620,6 +626,31 @@ adb shell settings delete global display_size_forced
 ```
 
 > 早期在 TWRP 中对 `settings_global.xml` 做等长字节替换（`1080,1920` → `1080,2400`，偏移 32913/32939 与 fallback 32712/32738）属于底层修复手段，需先备份、逐字节校验，风险较高；该操作是硬件面板异常时的应急方案，不作为常规脚本提供。
+
+### 4.7 `twrp-keys.bat` —— 【TWRP】公钥读取/导出/移除
+
+**功能**：设备停在 TWRP（recovery）且 data 已解密时，读取、导出、移除设备公钥。内部包装
+`python adb_auth_mgr.py --twrp --serial <recovery设备>`，指纹/三层存储语义与系统态完全一致。
+
+**使用前提**：
+- 手机处于 TWRP（`adb devices` 显示 recovery）；系统态设备会被拒绝并提示改用系统态工具。
+- data 已解密（`twrp decrypt` 成功），否则 `/data/misc/adb` 不可读，工具会明确报错。
+
+**用法**（双击默认执行 `list`）：
+
+```bat
+scripts\twrp\twrp-keys.bat list                        rem 列出公钥（永久 + 临时）
+scripts\twrp\twrp-keys.bat export twrp_keys.pub        rem 导出永久授权公钥到本地
+scripts\twrp\twrp-keys.bat export t.pub --temp         rem 导出临时授权公钥
+scripts\twrp\twrp-keys.bat remove 1                    rem 按序号移除（自动备份并清理三层）
+scripts\twrp\twrp-keys.bat remove 1A:54:04:77          rem 按指纹移除
+scripts\twrp\twrp-keys.bat purge all --dry-run         rem 预览清除非本机公钥的效果
+scripts\twrp\twrp-keys.bat purge all                   rem 清除全部非本机公钥（永久+临时+公钥源）
+```
+
+**与系统态 `adb_auth_mgr.py` 的差异**：TWRP 的 adb shell 即 root，无需 su；TWRP 的 adbd 不校验
+`adb_keys`，因此 `remove` 无需重启 adbd、也不存在 system_server"框架内存复活"问题，文件层删除即生效；
+`purge --reboot` 在 TWRP 中会直接重启进入系统。所有写入前仍会自动备份到 `adb_auth_backups\`。
 
 ---
 
