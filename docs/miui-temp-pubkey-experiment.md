@@ -61,3 +61,39 @@
 - 想"临时授权"真的临时：断开前用 `adb_auth_mgr.py purge <指纹>` 清掉 temp 层（脚本已固化此能力），否则重连即自动转永久。
 - `remove` 单条公钥失败复活的原因：adbd 重启会触发框架把内存中已确认公钥整体重写 `adb_keys`；必须按脚本的三层清除流程（adb_keys / adb_temp_keys.xml / adb_pubkey.txt）一次清干净再重启 adbd。
 - 依赖 PUB 层做免确认部署是可靠的：PUB-only + 重启即可恢复永久授权，无需任何交互。
+
+## 七、边界条件：弹窗只点“确定”且不勾选“一律允许”
+
+2026-12-04 19:34 的真机复现显示，上述“temp 自动提升”并非所有弹窗路径都成立：
+
+- 弹窗在 `19:31:24` 收到 PK，`19:34:09` 只点“确定”（未勾选一律允许），日志仅有 `AdbDebuggingManager: Send packet OK`；
+- 当前连接变为 `device`，但 `/data/misc/adb/adb_keys`、`/data/misc/adb/adb_temp_keys.xml` **均不存在**，`/data/adb/adb_pubkey.txt` 为 0 字节；
+- 即本次授权只在 `system_server` 内存中，重启后开机脚本虽然恢复 `adb_enabled=1` / `mtp,adb` / 5555，却没有公钥源可恢复，adb 再次变为 `unauthorized`。
+
+这是“临时授权”的另一种表现，与实验 B 的“temp 跨重启存活后自动提升”不同：前者根本没有 temp 文件。修复方式是连接成功后立即执行 `python adb_auth_mgr.py ensure-local`，把本机公钥同步写入永久层与开机公钥源；`wifi-adb.bat` / `cast.bat` 已自动调用该命令。真机验证：固化后重启，USB 与 `*:5555` 均直接为 `device`，无需再点确认。
+
+
+## 八、补充：`workflow.bat` 中的固化顺序（2026-12-04 复现）
+
+第七节的结论在 `workflow.bat` 里一度没有落地，原因不是 `ensure-local` 失效，而是**调用时机**：
+
+- 原流程阶段 3 只做 USB `mtp,adb` 固化与安装开机脚本，阶段 4 直接调用 `adb-auth-a.bat` 切模式 A；
+- 模式 A 会重启 adbd。若当前授权来自第七节的“只点确定”，重启后连接立即变 `unauthorized`；
+- 此后所有依赖 `adb shell` 的步骤（无线 IP 探测、`adb connect`、投屏）全部失败，日志表现为
+  `device unauthorized. This adb server's $ADB_VENDOR_KEYS is not set`；
+- 而 `wifi-adb.bat` / `cast.bat` 里的 `ensure-local` 自动调用也因为 adb 已无授权而根本执行不到。
+
+修复：在阶段 4 **之前**新增阶段 3.5，设备仍为 `device` 时先执行 `ensure-local`（写入 `adb_keys` 与 `/data/adb/adb_pubkey.txt` 并回读校验），失败即中止；
+`adb-auth-a.bat` 系统态分支也前置同样的守卫，单独运行不会自锁。这样开机脚本的“从公钥源恢复”才有内容可恢复，
+第七节验证过的“固化后重启直接 `device`”才能在整个工作流里成立。
+
+
+### 时序补充：写成功却报"回读缺失"
+
+真机重跑阶段 3.5 时出现 `[WARN] 固化后回读不完整：adb_keys=缺失 开机源=缺失`，但阶段 4 立刻报
+`未找到可用 adb 设备`，用户退出工作流后再查 `adb devices` 又是 `device`。只读复核两层存储后确认：
+`adb_keys` 与 `/data/adb/adb_pubkey.txt` 均已包含本机公钥，权限/属主正确，`verify` 也是永久授权——
+所谓"缺失"其实是 **adbd 重启后设备尚未重新上线，`su` 读不到文件被当成空结果**。
+
+因此 `ensure-local` 不能靠固定 `sleep` 判断通道恢复：现改为按 serial 轮询等待设备进入 `device`（最多 120 秒），
+回读失败重试 4 次；仍失败才返回非零。这样阶段 3.5 的 [OK] 才是真实成功，后续阶段也不会撞上重枚举窗口。

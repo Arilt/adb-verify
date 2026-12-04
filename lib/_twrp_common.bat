@@ -21,6 +21,16 @@ rem adb devices recovery TWRP
 rem recovery device root
 set "TWRP_DEV="
 set "TWRP_STATE="
+rem Reuse the serial already resolved by workflow.bat (avoids rescanning).
+if defined WF_DEV (
+    for /f "skip=1 tokens=1,2" %%a in ('%ADB% devices 2^>nul') do (
+        if /i "%%a"=="%WF_DEV%" if /i "%%b"=="device" set "TWRP_DEV=%%a"
+        if /i "%%a"=="%WF_DEV%" if /i "%%b"=="device" set "TWRP_STATE=device"
+        if /i "%%a"=="%WF_DEV%" if /i "%%b"=="recovery" set "TWRP_DEV=%%a"
+        if /i "%%a"=="%WF_DEV%" if /i "%%b"=="recovery" set "TWRP_STATE=recovery"
+    )
+)
+if defined TWRP_DEV goto :pick_done
 for /f "skip=1 tokens=1,2" %%a in ('%ADB% devices 2^>nul') do (
     if /i "%%b"=="recovery" if not defined TWRP_DEV (
         set "TWRP_DEV=%%a"
@@ -50,6 +60,7 @@ if not defined TWRP_DEV (
     echo [提示] 若你是无线 adb：先用 wifi-adb.bat 连接，或确认 5555 端口。
     exit /b 1
 )
+:pick_done
 echo [i] 目标设备: %TWRP_DEV%  状态: %TWRP_STATE%
 exit /b 0
 

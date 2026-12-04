@@ -6,8 +6,9 @@ adb_auth_mgr.py - ADB 信任主机授权管理工具
 在【已获得合法授权】的 Android 设备上，管理 adb 的信任主机公钥：
   * list    读取并列出设备已信任的主机公钥（永久 adb_keys + 临时 adb_temp_keys）
   * verify  校验指定公钥是否已获授权
-  * add     将指定公钥写入授权存储，使对应主机获得永久、免确认授权
-  * export  导出已信任公钥到本地文件
+  * add          将指定公钥写入授权存储，使对应主机获得永久、免确认授权
+  * ensure-local 把当前电脑公钥同步固化到永久层与开机公钥源（修复"弹窗确认未勾选一律允许"）
+  * export       导出已信任公钥到本地文件
   * remove  移除指定公钥（谨慎使用）
 
 术语说明：
@@ -20,6 +21,7 @@ adb_auth_mgr.py - ADB 信任主机授权管理工具
   python adb_auth_mgr.py verify C:\\Users\\me\\.android\\adbkey.pub
   python adb_auth_mgr.py add   C:\\Users\\me\\.android\\adbkey.pub --comment "MyPC@Desk"
   python adb_auth_mgr.py add   newhost.pub --dry-run
+  python adb_auth_mgr.py ensure-local   # 弹窗点过确定后，固化本机公钥
 
 安全提示：写入公钥 = 把该主机的私钥等效为设备 shell 钥匙（root 设备上是 root 钥匙）。
           只写入你本人持有私钥、且确实信任的主机公钥。
@@ -163,6 +165,31 @@ def run_adb(argv, capture=True):
         return subprocess.run(cmd)
     except FileNotFoundError:
         die("找不到 adb.exe：%s（可用 ADB_BIN 环境变量覆盖）" % ADB)
+
+
+def wait_device_online(serial, timeout=120):
+    """重启 adbd 后轮询等待指定设备重新进入 device 状态。
+
+    小米/HyperOS 上 adbd 重启后 USB 重新枚举可能需要十几秒；固定 sleep 后再
+    回读会把"设备暂时不可达"误判成"公钥缺失"，也会让调用方紧接着访问 adb
+    时拿到空设备列表。这里按 serial 精确等待，返回 True/False。
+    """
+    deadline = time.time() + timeout
+    dots = 0
+    while time.time() < deadline:
+        r = run_adb(["devices"])
+        out = r.stdout.decode("utf-8", "replace")
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] == serial and parts[1] == "device":
+                return True
+        sys.stdout.write(".")
+        sys.stdout.flush()
+        dots += 1
+        if dots % 60 == 0:
+            sys.stdout.write("\n")
+        time.sleep(1)
+    return False
 
 
 def pick_device(requested=None):
@@ -537,6 +564,119 @@ def cmd_add(args):
         print("[WARN] 写入后未在 %s 中回读到该公钥，请检查。" % KEYS_PATH)
 
 
+
+def cmd_ensure_local(args):
+    """把本机公钥同步写入 adb_keys 与开机公钥源。
+
+    典型场景：手机弹窗只点"确定"、未勾选"一律允许"，MIUI/HyperOS 只在系统内存中
+    放行当前连接，adb_keys 与 adb_temp_keys.xml 都不落盘；重启后开机脚本即使启用
+    adb，也没有公钥源可恢复，导致再次 unauthorized。当前连接可用时调用本命令即可
+    把本机公钥固化到永久层和 /data/adb/adb_pubkey.txt。
+    """
+    serial = pick_device(args.serial)
+    if not check_root(serial):
+        die("同步本机公钥需要 root（设备已 root 但当前 shell 未取得 su）。")
+
+    pubfile = args.pubfile or os.path.join(os.path.expanduser("~"), ".android", "adbkey.pub")
+    if not os.path.isfile(pubfile):
+        die("找不到本机公钥：%s（可用 --pubfile 指定）" % pubfile)
+    b64, comment = parse_pub_file(pubfile)
+    if args.comment:
+        comment = args.comment
+    raw = decode_pub(b64)
+    kid = key_id(raw)
+    line = fmt_line(b64, comment)
+
+    perm = get_permanent(serial)
+    pubsrc = get_pub_source(serial)
+    in_perm = any(key_id(r) == kid for b, c, r in perm)
+    in_pub = any(key_id(r) == kid for b, c, r in pubsrc)
+
+    print("[i] 本机公钥: %s" % pubfile)
+    print("    指纹: %s   sha256: %s" % (adb_fingerprint(raw), kid[:16]))
+    print("[i] 永久层 adb_keys : %s" % ("已存在" if in_perm else "缺失"))
+    print("[i] 开机公钥源      : %s" % ("已存在" if in_pub else "缺失"))
+
+    if in_perm and in_pub:
+        print("[OK] 本机公钥已固化在永久层与开机源，无需修改。")
+        return
+
+    if args.dry_run:
+        print("[DRY-RUN] 将把本机公钥写入缺失的存储；不会修改设备。")
+        print("    " + line[:120] + "...")
+        return
+
+    backup_keys(serial, perm)
+    backup_raw(serial, PUB_PATH, "adb_pubkey")
+
+    keys_lines = [fmt_line(b, c) for b, c, r in perm]
+    if not in_perm:
+        keys_lines.append(line)
+    pub_lines = [fmt_line(b, c) for b, c, r in pubsrc]
+    if not in_pub:
+        pub_lines.append(line)
+
+    keys_tmp = os.path.join(tempfile.gettempdir(), "adb_keys.ensure.%d" % os.getpid())
+    pub_tmp = os.path.join(tempfile.gettempdir(), "adb_pubkey.ensure.%d" % os.getpid())
+    with open(keys_tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(keys_lines) + "\n")
+    with open(pub_tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(pub_lines) + "\n")
+
+    if run_adb(["-s", serial, "push", keys_tmp, "/data/local/tmp/adb_keys.ensure"]).returncode != 0:
+        die("push adb_keys 临时文件失败")
+    if run_adb(["-s", serial, "push", pub_tmp, "/data/local/tmp/adb_pubkey.ensure"]).returncode != 0:
+        die("push 开机公钥源临时文件失败")
+    os.remove(keys_tmp)
+    os.remove(pub_tmp)
+
+    inner = (
+        "mkdir -p /data/misc/adb /data/adb && "
+        "cp /data/local/tmp/adb_keys.ensure %s && "
+        "chown system:shell %s && chmod 640 %s && "
+        "chcon u:object_r:adb_keys_file:s0 %s && "
+        "cp /data/local/tmp/adb_pubkey.ensure %s && "
+        "chown root:root %s && chmod 600 %s && "
+        "sync && rm -f /data/local/tmp/adb_keys.ensure /data/local/tmp/adb_pubkey.ensure"
+        % (KEYS_PATH, KEYS_PATH, KEYS_PATH, KEYS_PATH, PUB_PATH, PUB_PATH, PUB_PATH)
+    )
+    r = su(serial, inner)
+    if r.returncode != 0:
+        die("写入授权存储失败: %s" % r.stderr.decode("utf-8", "replace"))
+
+    if not in_perm:
+        su(serial, "setprop ctl.restart adbd")
+        print("[*] 已写入永久层并重启 adbd，等待通道恢复（最多 120 秒）...")
+        time.sleep(2)
+        run_adb(["kill-server"])
+        run_adb(["start-server"])
+        if not wait_device_online(serial, timeout=120):
+            die("adbd 重启后设备未恢复为 device 状态（公钥已写入）。"
+                "请在手机上确认授权弹窗后重跑 verify。")
+        print("")
+        print("[OK] adb 通道已恢复。")
+
+    # 回读可能撞上 adbd 重启后的短暂不可达，重试几次再判定，避免假 WARN
+    ok_perm = ok_pub = False
+    for attempt in range(1, 5):
+        perm2 = get_permanent(serial)
+        pubsrc2 = get_pub_source(serial)
+        ok_perm = any(key_id(r) == kid for b, c, r in perm2)
+        ok_pub = any(key_id(r) == kid for b, c, r in pubsrc2)
+        if ok_perm and ok_pub:
+            break
+        if attempt < 4:
+            time.sleep(2)
+
+    if ok_perm and ok_pub:
+        print("[OK] 固化完成：永久层与开机源均已包含本机公钥。")
+        print("[i] 以后重启后 99-adb-auto.sh 会自动补回该公钥，无需再点确认。")
+    else:
+        die("固化后回读不完整：adb_keys=%s 开机源=%s。"
+            "公钥可能已写入但未回读到，请用 verify 复核。"
+            % ("OK" if ok_perm else "缺失", "OK" if ok_pub else "缺失"))
+
+
 def cmd_export(args):
     serial = pick_device(args.serial)
     if args.temp:
@@ -732,6 +872,13 @@ def main():
     pa.add_argument("--comment", help="备注，默认取公钥文件自带注释")
     pa.add_argument("--dry-run", action="store_true", help="仅演示，不修改设备")
     pa.set_defaults(func=cmd_add)
+
+    pl = sub.add_parser("ensure-local",
+                        help="把当前电脑公钥固化到永久层与开机源（修复弹窗临时授权）")
+    pl.add_argument("--pubfile", help="本机公钥路径，默认 ~/.android/adbkey.pub")
+    pl.add_argument("--comment", help="写入公钥的注释")
+    pl.add_argument("--dry-run", action="store_true", help="仅检查，不修改设备")
+    pl.set_defaults(func=cmd_ensure_local)
 
     pe = sub.add_parser("export", help="导出已信任公钥到本地文件")
     pe.add_argument("outfile", help="输出文件路径")
