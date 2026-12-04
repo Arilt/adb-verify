@@ -34,6 +34,23 @@ if "%IP%"=="" (
 echo [*] Phone IP: %IP%
 echo [*] Connecting %IP%:%PORT% ...
 %ADB% connect %IP%:%PORT%
+echo [*] Waiting for adb authorization if a confirmation dialog appears...
+set "WIFI_DEV=%IP%:%PORT%"
+set /a AUTH_TRIES=0
+:wait_auth
+%ADB% -s %WIFI_DEV% get-state >nul 2>&1
+if not errorlevel 1 goto :auth_ok
+set /a AUTH_TRIES+=1
+if %AUTH_TRIES% GTR 20 (
+    echo [WARN] Still unauthorized. Click Allow on the phone, then run wifi-adb.bat again.
+    goto :auth_done
+)
+timeout /t 3 /nobreak >nul
+goto :wait_auth
+:auth_ok
+call "%~dp0..\..\lib\_ensure_local_auth.bat" "%WIFI_DEV%"
+if errorlevel 1 echo [WARN] Local key persistence check failed; see adb_auth_mgr.py output.
+:auth_done
 echo.
 %ADB% devices
 echo.

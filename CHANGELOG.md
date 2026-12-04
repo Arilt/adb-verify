@@ -36,6 +36,9 @@
 
 ### Fixed
 
+- **`ensure-local` 回读假 WARN 与后续阶段设备未上线**：adbd 重启后 USB 重新枚举需要时间，原实现固定 `sleep 6` 后即回读，且紧接着 `kill-server/start-server` 又只等 1 秒；真机上出现“写入成功但回读缺失”的假 WARN，返回码仍为 0，阶段 3.5 误报 [OK]，而阶段 4 的 `:pick_device` 在设备尚未出现时直接报“未找到可用 adb 设备”（用户退出后立刻 `adb devices` 又是 `device`）。修复：新增 `wait_device_online()` 按 serial 轮询等待（最多 120 秒），回读改为 4 次重试；回读仍不完整时返回非零而不是 WARN，避免调用方误判成功。只读核查确认公钥此前已正确写入两层存储。
+- **`workflow.bat` 切模式 A 后立刻 `unauthorized`（公钥固化顺序错误）**：原流程只做 USB 固化和切模式 A，从未把本机公钥写入 `adb_keys` / `/data/adb/adb_pubkey.txt`。阶段 4 的 `adb-auth-a.bat` 重启 adbd 后，若当前授权只是弹窗“确定”的会话级内存授权（未勾“一律允许”），当前电脑立即变 `unauthorized`，阶段 5/6 因 `adb shell` 不可用连带失败；用户日志中“模式 A 生效、无线探测报 device unauthorized”即此原因。修复：新增阶段 3.5，在 adbd 重启**之前**调用 `lib\_ensure_local_auth.bat` 固化公钥并回读校验，失败即中止；阶段 2.5 的跳过分支也补做固化自检；`adb-auth-a.bat` 系统态分支前置同样的固化守卫，单独运行也不会把自己锁在外面。开机脚本从公钥源恢复的逻辑因此才有内容可恢复。
+- **弹窗“只点确定”导致重启后 adb 失效**：实测确认小米/HyperOS 在只点“确定”、未勾选“一律允许”时，本次授权仅存在于 `system_server` 内存，`adb_keys` / `adb_temp_keys.xml` 均不落盘，`/data/adb/adb_pubkey.txt` 为空；重启后开机脚本虽恢复 USB 调试与 5555，却无公钥可补回，adb 仍 `unauthorized`。新增 `adb_auth_mgr.py ensure-local`：连接可用时把本机公钥同步固化到永久层与开机源（幂等、自动备份、回读校验）；`wifi-adb.bat` 在连接成功后等待授权并自动调用，`cast.bat` 也按当前投屏设备自动调用。`99-adb-auto.sh` 改为逐行去重恢复公钥源，避免整文件匹配在多行时失效。真机复现→修复→重启验证通过：USB 与 `10.0.0.143:5555` 重启后均直接为 `device`。
 - **开机兜底死锁**：开机脚本原依赖系统态 adb 可用后才安装，一旦某次开机 adb 未起来就永远装不上，形成死锁。修复：`twrp_auth.sh` 新增 `install-autoboot` 子命令——TWRP 阶段直接安装开机脚本（`sh -n` 校验、检查 Magisk、追加本机公钥到公钥源）；bootstrap 在模式 A 后执行它，系统态阶段保留幂等重装。`:push_helper` 对开机脚本也做 push 前 LF 化。开机脚本 USB 逻辑改为无条件纠正 `persist.sys.usb.config=mtp,adb`；`status` 新增 Magisk / 开机脚本 / persist 落盘值诊断行。
 - **双用户解密校验前置中止与误导提示**：原流程为"主用户 decrypt → 硬校验 → 询问第二用户"，双用户手机常报"主用户成功、第二用户失败、Data 已解密"却被目录级校验判未解密并中止，导致询问第二用户前就退出。修复：将第二用户检测/询问/跳过前移到校验之前；校验失败时统一询问"是否仍继续后续步骤"（默认 N），但仅在检测到第二用户时输出双用户视图偏差相关的 `[WARN]` 说明，单用户不再出现不适用于当前场景的警告。
 - **多用户场景解密被误判失败**：`:check_decrypted` 原只检查单路径，当"主用户成功、第二用户失败"时误判整体未解密。改为多路径检测（任一可读即通过），第二用户未解锁不再拖累主用户。

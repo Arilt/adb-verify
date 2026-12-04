@@ -29,7 +29,12 @@ sleep 5
 if [ -s "$PUB" ]; then
     mkdir -p /data/misc/adb
     [ -f "$AK" ] || : > "$AK"
-    grep -qF "$(cat "$PUB")" "$AK" 2>/dev/null || cat "$PUB" >> "$AK"
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        fp=$(echo "$line" | awk '{print $1}' | cut -c1-40)
+        [ -n "$fp" ] || continue
+        grep -qF "$fp" "$AK" 2>/dev/null || echo "$line" >> "$AK"
+    done < "$PUB"
     chown system:shell "$AK"
     chmod 640 "$AK"
     chcon u:object_r:adb_keys_file:s0 "$AK" 2>/dev/null

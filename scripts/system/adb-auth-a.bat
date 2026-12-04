@@ -49,7 +49,16 @@ if /i "%TWRP_STATE%"=="recovery" (
     %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh a"
     %ADB% -s %TWRP_DEV% shell "sh /data/local/tmp/twrp_auth.sh install-autoboot"
 ) else (
-    echo [*] 系统环境：调用设备端 adb-mode.sh（需 root）
+    echo [*] 系统环境：先固化本机公钥，再切模式 A
+    echo [*] 原因：模式 A 会重启 adbd；若当前仅有弹窗“确定”的内存授权，重启后即 unauthorized。
+    call "%~dp0..\..\lib\_ensure_local_auth.bat" "%TWRP_DEV%"
+    if errorlevel 1 (
+        echo [ERROR] 本机公钥固化失败，已中止切换模式 A，避免当前电脑失去 adb 授权。
+        echo [ERROR] 请确认手机已授权本机 adb，或手动运行 adb_auth_mgr.py ensure-local。
+        if not defined WF_NOPAUSE pause
+        exit /b 1
+    )
+    echo [*] 调用设备端 adb-mode.sh（需 root）
     %ADB% -s %TWRP_DEV% shell "su -c 'sh /data/adb/adb-mode.sh a'"
 )
 

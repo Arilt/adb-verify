@@ -96,12 +96,14 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 | 2/6 | 自动重启进系统并轮询等待 adb 就绪 | （内置） |
 | 2.5 | **验收**：只读检查 `persist.sys.usb.config` 含 mtp、`service.adb.tcp.port`=5555、`sys.usb.state` 含 adb；三项全达标（开机兜底已自动固化）则**跳过阶段 3/4**，否则照常执行 | （内置） |
 | 3/6 | USB 固化 mtp,adb + 安装开机脚本（幂等修复，兜底未生效时才会跑到） | `scripts\system\usb-mtp-adb.bat` |
+| 3.5 | **本机公钥固化**：把本机公钥写入 `adb_keys` 与 `/data/adb/adb_pubkey.txt`；必须在阶段 4 重启 adbd 之前完成 | `lib\_ensure_local_auth.bat` |
 | 4/6 | 认证固化模式 A | `scripts\system\adb-auth-a.bat` |
 | 5/6 | 连接无线 adb 5555 | `scripts\tools\wifi-adb.bat` |
 | 6/6 | scrcpy 投屏（Y/N 询问） | `scripts\tools\cast.bat` |
 
 - 设备**已在系统态**时，阶段 1/2 自动跳过，从阶段 3 开始，可重复执行。
-- 阶段 2.5 验收通过（开机兜底 `99-adb-auto.sh` 已自动完成固化）时，阶段 3/4 整体跳过——TWRP 阶段的 `install-autoboot` + Magisk 开机兜底已覆盖其写入职责，开机后脚本仅保留验收与幂等修复价值。
+- 阶段 2.5 验收通过（开机兜底 `99-adb-auto.sh` 已自动完成固化）时，阶段 3/4 整体跳过——TWRP 阶段的 `install-autoboot` + Magisk 开机兜底已覆盖其写入职责，开机后脚本仅保留验收与幂等修复价值；但**阶段 3.5 仍会执行**，确认公钥确实已固化。
+- 阶段 3.5 是“弹窗只点确定、未勾一律允许”场景的关键：MIUI/HyperOS 此时只在内存放行，`adb_keys` 不落盘；阶段 4 切模式 A 会重启 adbd，若不先固化公钥，当前电脑立刻变 `unauthorized`，阶段 5/6 因 `adb shell` 不可用而全部失败。
 - 密码处理与 `twrp-bootstrap.bat` 相同（`scripts\twrp\twrp_secret.json` / 运行时隐藏输入）。
 - 任一阶段失败即中止并提示排查方向。
 
@@ -137,7 +139,7 @@ scripts\twrp\twrp-bootstrap.bat 222222
 
 ### 3.1 `workflow.bat` —— ★ 一键完整工作流（根目录入口）
 
-**功能**：把六个阶段串成一次执行：TWRP 引导 → 重启进系统并等待 → USB 固化（mtp,adb + 开机脚本）→ 认证固化模式 A → 无线 adb 连接 → 可选投屏。自动探测设备状态：已在系统态则跳过阶段 1/2 从阶段 3 开始，可重复执行。
+**功能**：把六个阶段串成一次执行：TWRP 引导 → 重启进系统并等待 → USB 固化（mtp,adb + 开机脚本）→ **本机公钥固化（阶段 3.5）** → 认证固化模式 A → 无线 adb 连接 → 可选投屏。自动探测设备状态：已在系统态则跳过阶段 1/2 从阶段 3 开始，可重复执行。
 
 **使用命令**：双击运行，或 `workflow.bat`（无参数）。
 
@@ -158,6 +160,7 @@ scripts\twrp\twrp-bootstrap.bat 222222
 | `list` | 列出设备已信任的主机公钥 | 否 |
 | `verify` | 校验指定公钥是否已获授权 | 否 |
 | `add` | 写入公钥，授予永久免确认授权 | 是 |
+| `ensure-local` | 把本机公钥固化到永久层与开机源（修复弹窗只点“确定”的临时授权） | 是 |
 | `export` | 导出已信任公钥到本地文件（`--temp` 导出临时授权） | 否 |
 | `remove` | 移除指定公钥（自动清理 永久+临时+公钥源 三层并复验） | 是 |
 | `purge` | **彻底清除公钥**（永久+临时+公钥源三层，默认保留本机） | 是 |
@@ -191,6 +194,19 @@ python adb_auth_mgr.py add temp_keys_backup.pub --comment "另一台设备"  rem
 
 临时授权存储为 ABX 二进制 XML，无注释字段，导出时注释以 `temp@指纹` 占位；公钥 base64 与永久授权
 格式一致，导出文件可直接用于 `add`。
+
+**`ensure-local`（固化本机公钥）**：在小米/HyperOS 上，弹窗只点“确定”而不勾选“一律允许使用这台
+计算机进行调试”时，本次授权可能只存在于 `system_server` 内存——`adb_keys` 与 `adb_temp_keys.xml`
+都不落盘，重启后即使 `99-adb-auto.sh` 开启了 adb/5555，也会因为没有公钥源而再次 `unauthorized`。
+连接成功后执行：
+
+```bat
+python adb_auth_mgr.py ensure-local
+```
+
+即可把本机 `~/.android/adbkey.pub` 同步写入永久层和 `/data/adb/adb_pubkey.txt`；命令是幂等的，
+已存在时不会重复写入。`wifi-adb.bat` / `cast.bat` 在连接成功后会自动调用这条命令；首次连接时会
+等待你在手机上点“确定”（最长 60 秒）。
 
 **1）最简写法**：
 

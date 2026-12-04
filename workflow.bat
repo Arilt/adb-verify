@@ -35,14 +35,20 @@ if errorlevel 1 (
 rem ---- ----
 set "STATE="
 set "DEV="
+set "UNAUTH="
 for /f "tokens=1,2 skip=1" %%a in ('%ADB% devices 2^>nul') do (
     if "%%b"=="recovery" set "STATE=recovery"
     if "%%b"=="device"   set "STATE=device"
     if not "%%b"=="unauthorized" if not "%%b"=="offline" set "DEV=%%a"
+    if "%%b"=="unauthorized" set "UNAUTH=1"
 )
 if not defined STATE (
     echo [ERROR] 未检测到可用设备（无 recovery / device 状态）。
     echo [ERROR] 请检查 USB 连接，或先让手机进入 TWRP / 系统后重试。
+    if defined UNAUTH (
+        echo [ERROR] 设备当前为 unauthorized：请在手机上点“确定”授权本机 adb。
+        echo [ERROR] 本次只需点“确定”，工作流阶段 3.5 会自动固化公钥，重启后无需再点。
+    )
     %ADB% devices
     pause
     exit /b 1
@@ -114,6 +120,14 @@ echo !P3! | find /i "adb" >nul || set "SYS_OK=0"
 if "%SYS_OK%"=="1" (
     echo [OK] 开机兜底已自动完成固化：persist.sys.usb.config=!P1!  5555=!P2!  sys.usb.state=!P3!
     echo [i] 跳过阶段 3/4（如需强制重固化，单独运行 scripts\system\usb-mtp-adb.bat）。
+    echo.
+    echo [*] 阶段 3.5：确认本机公钥已固化（重启后免确认连接的关键）
+    call "%~dp0lib\_ensure_local_auth.bat" "!DEV!"
+    if errorlevel 1 (
+        echo [WARN] 本机公钥固化失败，重启后可能无法直接 adb 连接。
+    ) else (
+        echo [OK] 本机公钥已固化到 adb_keys 与开机公钥源。
+    )
     goto :phase5
 )
 echo [i] 开机兜底未完全生效（persist=!P1!  port=!P2!  state=!P3!），执行阶段 3/4 幂等修复。
@@ -131,6 +145,25 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+
+rem ================= 3.5 本机公钥固化（必须在模式 A 重启 adbd 之前）=================
+echo.
+echo ------------------------------------------------------------
+echo  [阶段 3.5/6] 认证固化：写入本机公钥到 adb_keys 与开机公钥源
+echo ------------------------------------------------------------
+echo.
+echo [i] 场景：手机弹窗只点“确定”、未勾“一律允许”时，MIUI/HyperOS 只在内存中放行，
+echo [i]       adb_keys 不落盘，adbd 一重启就变 unauthorized。此处先固化再切模式。
+call "%~dp0lib\_ensure_local_auth.bat" "%DEV%"
+if errorlevel 1 (
+    echo.
+    echo [ERROR] 阶段 3.5 失败：本机公钥未固化。
+    echo [ERROR] 若继续切模式 A 并重启 adbd，当前电脑将变成 unauthorized。
+    echo [ERROR] 请先确认手机已授权本机 adb，再重跑本工作流。
+    pause
+    exit /b 1
+)
+echo [OK] 本机公钥已固化，后续 adbd 重启不会丢失授权。
 
 rem ================= 4 =================
 echo.
@@ -179,6 +212,7 @@ echo.
 echo [i] 已固化的内容：
 echo [i]   - persist.sys.usb.config = mtp,adb（USB 同时提供 MTP 与 adb）
 echo [i]   - /data/adb/service.d/99-adb-auto.sh（开机自动恢复公钥/补 adb/5555 常驻）
+echo [i]   - 本机公钥已写入 adb_keys 与 /data/adb/adb_pubkey.txt（无需再点“一律允许”）
 echo [i]   - 认证模式 A（仅 adb_keys 中的公钥可连接）
 echo [i] 以后日常使用：双击 scripts\tools\wifi-adb.bat 连接，cast.bat 投屏。
 pause
