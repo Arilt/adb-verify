@@ -52,6 +52,9 @@ TEMP_KEYS_PATH = "/data/misc/adb/adb_temp_keys.xml"   # 临时授权（ABX 二�
 PUB_PATH = "/data/adb/adb_pubkey.txt"              # 开机兜底公钥源（99-adb-auto.sh 每次开机整份追加到 adb_keys）
 PERSIST_PUB = "/data/adb/adb_pubkey.txt"              # Magisk 开机脚本的公钥源（若存在则同步）
 BACKUP_DIR = os.path.join(_ROOT, "adb_auth_backups")
+# TWRP 模式（--twrp）：设备处于 recovery 状态。TWRP 的 adb shell 本身即 root（无需 su），
+# data 需已解密（/data/misc/adb 可读）；无 system_server，不存在"框架内存复活"问题。
+TWRP_MODE = False
 
 # 修复 Windows 终端中文输出
 try:
@@ -181,7 +184,8 @@ def wait_device_online(serial, timeout=120):
         out = r.stdout.decode("utf-8", "replace")
         for line in out.splitlines():
             parts = line.split()
-            if len(parts) >= 2 and parts[0] == serial and parts[1] == "device":
+            if len(parts) >= 2 and parts[0] == serial and (
+                    parts[1] == "device" or (TWRP_MODE and parts[1] == "recovery")):
                 return True
         sys.stdout.write(".")
         sys.stdout.flush()
@@ -192,36 +196,59 @@ def wait_device_online(serial, timeout=120):
     return False
 
 
+def twrp_preflight(serial):
+    """TWRP 模式前置检查：data 必须已解密，否则 /data/misc/adb 不可读写。"""
+    r = su(serial, "[ -d /data/misc/adb ] && echo DEC_OK")
+    if "DEC_OK" not in r.stdout.decode("utf-8", "replace"):
+        die("data 分区未解密（/data/misc/adb 不可读），无法读写公钥存储。\n"
+            "请先在 TWRP 中解密：运行 twrp-bootstrap.bat，或 adb shell twrp decrypt <密码>。\n"
+            "提示：--twrp 模式仅适用于 TWRP recovery 环境；若设备已在系统态，请去掉 --twrp。")
+
+
 def pick_device(requested=None):
+    ok_states = ("device", "recovery") if TWRP_MODE else ("device",)
     r = run_adb(["devices"])
     out = r.stdout.decode("utf-8", "replace")
     found = []
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) >= 2 and parts[1] == "device":
+        if len(parts) >= 2 and parts[1] in ok_states:
             found.append(parts[0])
     if requested:
         # 校验指定的 serial 确实在线，否则后续命令全部 "device not found"，
         # 会被静默当成"读取结果为空"（例如拔掉数据线后仍传 USB 序列号）
         if requested in found:
+            if TWRP_MODE:
+                twrp_preflight(requested)
             return requested
-        die("指定的 --serial %s 不在线（或未授权）。当前可用设备：%s\n"
+        die("指定的 --serial %s 不在线（或状态不符）。当前可用设备：%s\n"
             "提示：USB 序列号只在数据线连接时存在；无线连接请用 IP:端口（如 10.0.0.143:5555），"
-            "或不传 --serial 自动选择。" % (requested, ", ".join(found) if found else "无"))
+            "或不传 --serial 自动选择。%s" % (requested, ", ".join(found) if found else "无",
+            "TWRP 模式要求设备处于 recovery 状态。" if TWRP_MODE else ""))
     if not found:
         die("没有处于 device 状态的设备。请先连接并授权 adb（adb devices 应显示 device）。")
     if len(found) > 1:
         die("检测到 %d 台设备，请用 --serial 指定：%s" % (len(found), ", ".join(found)))
-    return found[0]
+    serial = found[0]
+    if TWRP_MODE:
+        twrp_preflight(serial)
+    return serial
 
 
 def su(serial, inner):
-    """以 root 在设备上执行 shell 命令。inner 中避免嵌套单引号。"""
+    """以 root 在设备上执行 shell 命令。inner 中避免嵌套单引号。
+
+    TWRP 模式下 adb shell 本身就是 root，无需 su -c 包装。"""
+    if TWRP_MODE:
+        return run_adb(["-s", serial, "shell", inner])
     return run_adb(["-s", serial, "shell", "su -c '%s'" % inner])
 
 
 def read_remote(serial, path):
-    r = run_adb(["-s", serial, "exec-out", "su -c 'cat %s'" % path])
+    if TWRP_MODE:
+        r = run_adb(["-s", serial, "exec-out", "cat %s" % path])
+    else:
+        r = run_adb(["-s", serial, "exec-out", "su -c 'cat %s'" % path])
     if r.returncode != 0:
         return None
     return r.stdout
@@ -388,14 +415,14 @@ def cmd_verify(args):
 
 def backup_raw(serial, remote_path, name):
     """备份设备上任意文件（原始字节）到本地备份目录，返回本地路径；读取失败返回 None。"""
-    r = run_adb(["-s", serial, "exec-out", "su -c 'cat %s'" % remote_path])
-    if r.returncode != 0 or not r.stdout.strip():
+    data = read_remote(serial, remote_path)
+    if data is None or not data.strip():
         return None
     os.makedirs(BACKUP_DIR, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     local = os.path.join(BACKUP_DIR, "%s.%s.bak" % (name, ts))
     with open(local, "wb") as f:
-        f.write(r.stdout)
+        f.write(data)
     return local
 
 
@@ -433,7 +460,7 @@ def local_key_ids():
 
 def grep_b64_in_file(serial, b64, remote_path):
     """检查远程文件是否包含该公钥 base64 前缀。"""
-    r = run_adb(["-s", serial, "shell", "su -c 'grep -qF %s %s'" % (b64[:24], remote_path)])
+    r = su(serial, "grep -qF %s %s" % (b64[:24], remote_path))
     return r.returncode == 0
 
 
@@ -757,6 +784,14 @@ def cmd_remove(args):
         else:
             print("[i] 开机公钥源中无该公钥，无需处理。")
     su(serial, "chown system:shell %s && chmod 640 %s && sync" % (KEYS_PATH, KEYS_PATH))
+    if TWRP_MODE:
+        # TWRP：无 system_server，不存在"框架内存复活"；TWRP 的 adbd 也不校验 adb_keys
+        if target in [key_id(r) for _, _, r in get_permanent(serial)]:
+            print("[!] 警告：复验发现该公钥仍在 adb_keys 中，请人工检查。")
+        else:
+            print("[OK] 已移除指定公钥，复验通过。")
+        print("[i] TWRP 模式：无需重启 adbd；进入系统后可用 list 再次校验。")
+        return
     su(serial, "setprop ctl.restart adbd")
     # 复验：system_server 内存中持有整个"已确认公钥集合"，adbd 重启时会把
     # 集合里的所有公钥重新落盘（实测即使对应 PC 未连接也会发生）。
@@ -848,6 +883,8 @@ def cmd_purge(args):
     if args.reboot:
         run_adb(["-s", serial, "reboot"], capture=False)
         print("[OK] 已发送重启命令（清空框架内存）。开机后运行 list / list --temp 校验。")
+    elif TWRP_MODE:
+        print("[i] TWRP 模式：无框架内存复活问题，文件层清除即生效；进入系统后可用 list 校验。")
     else:
         print("[!] 注意：system_server 内存中可能仍持有这些公钥（adbd 重启时会重新落盘）。")
         print("[!] 请重启手机后运行 list 校验；或重新执行本命令并加 --reboot。")
@@ -859,6 +896,9 @@ def main():
         description="ADB 信任主机授权管理工具（在已获合法授权的设备上使用）",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--serial", help="设备序列号；不指定则自动选择唯一的 device 设备")
+    p.add_argument("--twrp", action="store_true",
+                   help="TWRP 模式：设备处于 recovery 状态（TWRP adb 即 root，无需 su），"
+                        "data 需已解密；自动接受 recovery 状态设备")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="列出设备已信任的主机公钥").set_defaults(func=cmd_list)
@@ -899,6 +939,8 @@ def main():
     pg.set_defaults(func=cmd_purge)
 
     args = p.parse_args()
+    global TWRP_MODE
+    TWRP_MODE = args.twrp
     args.func(args)
 
 
