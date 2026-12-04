@@ -61,6 +61,7 @@ if /i "%TWRP_STATE%"=="recovery" (
             if not defined WF_NOPAUSE pause
             exit /b 1
         )
+        set "WF_KEY_ENSURED=1"
     )
     echo [*] 调用设备端 adb-mode.sh（需 root）
     %ADB% -s %TWRP_DEV% shell "su -c 'sh /data/adb/adb-mode.sh a'"
@@ -69,11 +70,24 @@ if /i "%TWRP_STATE%"=="recovery" (
 echo.
 echo [*] adbd is restarting, waiting 12s ...
 timeout /t 12 /nobreak >nul
-echo [*] 无线连接由阶段 5 的 wifi-adb.bat 统一处理，此处不再重复探测 IP / connect。
 
 echo.
 %ADB% devices
 echo.
 echo [i] Mode A active: only PCs whose key is in adb_keys can connect.
 echo [i] No confirmation dialog needed for authorized PCs.
+
+if /i "%TWRP_STATE%"=="recovery" (
+    echo [*] TWRP 环境无 WiFi，跳过无线重连。
+) else (
+    echo [*] 自动恢复无线连接（调用 wifi-adb.bat，复用已有无线 IP）...
+    set "_OLD_NOPAUSE=!WF_NOPAUSE!"
+    set "WF_NOPAUSE=1"
+    call "%~dp0..\tools\wifi-adb.bat"
+    if errorlevel 1 (
+        echo [WARN] 无线连接未自动恢复；可手动运行 scripts\tools\wifi-adb.bat。
+    )
+    set "WF_NOPAUSE=!_OLD_NOPAUSE!"
+)
+
 if not defined WF_NOPAUSE pause

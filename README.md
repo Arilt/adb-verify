@@ -94,15 +94,14 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 |---|---|---|
 | 1/6 | TWRP 引导（解密+写公钥+usb config+模式A） | `scripts\twrp\twrp-bootstrap.bat` |
 | 2/6 | 自动重启进系统并轮询等待 adb 就绪 | （内置） |
-| 2.5 | **验收**：只读检查 `persist.sys.usb.config` 含 mtp、`service.adb.tcp.port`=5555、`sys.usb.state` 含 adb；三项全达标（开机兜底已自动固化）则**跳过阶段 3/4**，否则照常执行 | （内置） |
-| 3/6 | USB 固化 mtp,adb + 安装开机脚本（幂等修复，兜底未生效时才会跑到） | `scripts\system\usb-mtp-adb.bat` |
-| 4/6 | **认证固化**：先固化本机公钥（`adb_keys` + `/data/adb/adb_pubkey.txt`），再切模式 A；公钥必须在 adbd 重启前写入 | `scripts\system\adb-auth-a.bat` |
-| 5/6 | 连接无线 adb 5555 | `scripts\tools\wifi-adb.bat` |
+| 3/6 | **验收**：只读检查 `persist.sys.usb.config` 含 mtp、`service.adb.tcp.port`=5555、`sys.usb.state` 含 adb；三项全达标（开机兜底已自动固化）则**跳过阶段 4/5**，否则照常执行 | （内置） |
+| 4/6 | USB 固化 mtp,adb + 安装开机脚本（幂等修复，兜底未生效时才会跑到） | `scripts\system\usb-mtp-adb.bat` |
+| 5/6 | **认证固化**：先固化本机公钥（`adb_keys` + `/data/adb/adb_pubkey.txt`），再切模式 A；公钥必须在 adbd 重启前写入；末尾自动调用无线重连 | `scripts\system\adb-auth-a.bat` → `scripts\tools\wifi-adb.bat` |
 | 6/6 | scrcpy 投屏（Y/N 询问） | `scripts\tools\cast.bat` |
 
-- 设备**已在系统态**时，阶段 1/2 自动跳过，从阶段 3 开始，可重复执行。
-- 阶段 2.5 验收通过（开机兜底 `99-adb-auto.sh` 已自动完成固化）时，阶段 3/4 整体跳过——TWRP 阶段的 `install-autoboot` + Magisk 开机兜底已覆盖其写入职责；但该分支仍会执行一次公钥自检，确认公钥确实已固化。
-- 阶段 4 的“先固化公钥、再切模式 A”是“弹窗只点确定、未勾一律允许”场景的关键：MIUI/HyperOS 此时只在内存放行，`adb_keys` 不落盘；模式 A 会重启 adbd，若不先固化公钥，当前电脑立刻变 `unauthorized`，阶段 5/6 因 `adb shell` 不可用而全部失败。
+- 设备**已在系统态**时，阶段 1/2/3 自动跳过，从阶段 4 开始，可重复执行。
+- 阶段 3 验收通过（开机兜底 `99-adb-auto.sh` 已自动完成固化）时，阶段 4/5 整体跳过——TWRP 阶段的 `install-autoboot` + Magisk 开机兜底已覆盖其写入职责；但该分支仍会执行一次公钥自检，确认公钥确实已固化。
+- 阶段 5 的“先固化公钥、再切模式 A”是“弹窗只点确定、未勾一律允许”场景的关键：MIUI/HyperOS 此时只在内存放行，`adb_keys` 不落盘；模式 A 会重启 adbd，若不先固化公钥，当前电脑立刻变 `unauthorized`，后续阶段因 `adb shell` 不可用而全部失败。
 - 工作流内部用 `WF_ADB_READY` / `WF_DEV` / `WF_KEY_ENSURED` 三个环境变量去重：adb 只定位一次、设备 serial 复用一次、公钥只固化一次；各子脚本单独运行时门控变量不存在，行为不变。
 - 密码处理与 `twrp-bootstrap.bat` 相同（`scripts\twrp\twrp_secret.json` / 运行时隐藏输入）。
 - 任一阶段失败即中止并提示排查方向。
@@ -139,13 +138,13 @@ scripts\twrp\twrp-bootstrap.bat 222222
 
 ### 3.1 `workflow.bat` —— ★ 一键完整工作流（根目录入口）
 
-**功能**：把六个阶段串成一次执行：TWRP 引导 → 重启进系统并等待 → USB 固化（mtp,adb + 开机脚本）→ 认证固化（本机公钥 + 模式 A）→ 无线 adb 连接 → 可选投屏。自动探测设备状态：已在系统态则跳过阶段 1/2 从阶段 3 开始，可重复执行。
+**功能**：把六个阶段串成一次执行：TWRP 引导 → 重启进系统并等待 → 验收（开机兜底是否已固化）→ USB 固化（mtp,adb + 开机脚本）→ 认证固化（本机公钥 + 模式 A，并自动恢复无线连接）→ 可选投屏。自动探测设备状态：已在系统态则跳过阶段 1/2/3 从阶段 4 开始，可重复执行。
 
 **使用命令**：双击运行，或 `workflow.bat`（无参数）。
 
 **依赖**：见各阶段对应脚本（第三节其余小节）；阶段 1 需 TWRP 密码（`scripts\twrp\twrp_secret.json` 或运行时输入），阶段 3/4 需系统态 root。
 
-**注意事项**：子脚本以 `WF_NOPAUSE` 模式串联，中途不逐个暂停；任一阶段失败立即中止并提示排查方向。若阶段 2 等待超时（5 分钟），按提示单独重跑阶段 3~5 对应脚本即可。
+**注意事项**：子脚本以 `WF_NOPAUSE` 模式串联，中途不逐个暂停；任一阶段失败立即中止并提示排查方向。若阶段 2 等待超时（5 分钟），按提示单独重跑阶段 3/4 对应脚本即可（`adb-auth-a.bat` 末尾会自动恢复无线连接）。
 
 ---
 
@@ -320,7 +319,7 @@ adb shell "su -c 'cp /data/local/tmp/adb_keys.bak /data/misc/adb/adb_keys && cho
 
 **依赖**：adb（自动确保）、一台状态为 `recovery` 或 `device` 的设备；TWRP 路径需 data 已解密（未解密先跑 `twrp-bootstrap.bat`）；系统路径需已 root 且装有 `/data/adb/adb-mode.sh`。
 
-**注意事项**：设备选择、adb 定位与项目其他脚本一致（复用 `_ensure_adb.bat` 与 `_twrp_common.bat`）。执行后等待约 12 秒并重连无线 adb。这是**推荐保持的默认模式**。
+**注意事项**：设备选择、adb 定位与项目其他脚本一致（复用 `_ensure_adb.bat` 与 `_twrp_common.bat`）。执行后等待约 12 秒，随后自动调用 `wifi-adb.bat` 复用已有无线 IP 重连（TWRP 环境无 WiFi 则跳过）；单独运行本脚本即可恢复无线连接，无需再手动运行 `wifi-adb.bat`。这是**推荐保持的默认模式**。
 
 
 ---
@@ -698,4 +697,4 @@ python adb_auth_mgr.py list
 
 ---
 
-**文档对应版本**：2026-12-03 修订版（v3：开机兜底闭环——`install-autoboot`、workflow 阶段 2.5 验收跳过、`.sh` LF 锁定与 push 前 LF 化、`export` 目录名诊断、`export --temp` 临时公钥导出、`remove` 三层撤销、`pick_device` serial 校验；v2：TWRP bootstrap 体系——`twrp-bootstrap.bat` / `twrp_auth.sh` / `_twrp_common.bat`，双用户密码支持；v1：adb 自动检测与跨平台自动下载、全部 bat 移除硬编码路径）。
+**文档对应版本**：2026-12-03 修订版（v3：开机兜底闭环——`install-autoboot`、workflow 阶段 3 验收跳过、`.sh` LF 锁定与 push 前 LF 化、`export` 目录名诊断、`export --temp` 临时公钥导出、`remove` 三层撤销、`pick_device` serial 校验；v2：TWRP bootstrap 体系——`twrp-bootstrap.bat` / `twrp_auth.sh` / `_twrp_common.bat`，双用户密码支持；v1：adb 自动检测与跨平台自动下载、全部 bat 移除硬编码路径）。
