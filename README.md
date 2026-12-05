@@ -26,6 +26,8 @@ adb-verify/
 ├─ lib/                       【内部辅助】被上层脚本调用，一般无需手动运行
 │  ├─ _ensure_adb.bat           adb 定位/自动下载的统一入口（platform-tools 落在项目根）
 │  ├─ _download_adb.ps1         下载并解压 Google platform-tools
+│  ├─ _ensure_adb.sh            adb 定位/自动下载的统一入口（macOS/Linux 版）
+│  ├─ _download_adb.sh          下载并解压 Google platform-tools（macOS/Linux 版）
 │  ├─ _download_scrcpy.ps1      下载最新版 Windows scrcpy 到独立目录 scrcpy\
 │  ├─ _twrp_common.bat          TWRP 公共逻辑（设备检测/密码获取/解密校验/推送）
 │  └─ _twrp_secret.ps1          密码读取辅助（读 json / 隐藏交互输入，纯 ASCII 兼容 PS 5.1）
@@ -44,8 +46,10 @@ adb-verify/
 │  └─ tools/                  【日常工具】连接、投屏与授权管理
 │     ├─ adb_auth_mgr.py          核心 Python 工具（list / verify / add / export / remove）
 │     ├─ adb-auth-mgr.bat         Python 工具的菜单式包装（双击即用）
-│     ├─ wifi-adb.bat             一键连接无线 adb（5555 端口）
-│     └─ cast.bat                 一键投屏（有线优先，缺 scrcpy 时按 Y 自动下载）
+│     ├─ wifi-adb.bat             一键连接无线 adb（5555 端口，Windows）
+│     ├─ wifi-adb.sh              同上（macOS/Linux，Git Bash 亦可运行）
+│     ├─ cast.bat                 一键投屏（有线优先，缺 scrcpy 时按 Y 自动下载，Windows）
+│     └─ cast.sh                  同上（macOS/Linux，缺 scrcpy 时按 Y 走 brew install）
 ├─ .pub/                      示例公钥目录（可放待授权的 *.pub 文件）
 ├─ platform-tools/            adb.exe、fastboot.exe 等（可缺失，会自动补装到根目录）
 ├─ scrcpy/                    scrcpy.exe 及 DLL/server（与 adb 分离；缺失时 cast.bat 按 Y 自动下载最新版）
@@ -81,7 +85,8 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 |---|---|
 | 操作系统 | Windows（bat 脚本）；Python 工具本身跨平台 |
 | bat 文件编码 | **GBK + CRLF**（适配中文 Windows 的 cmd 936 代码页）。所有 `.bat` 均为该格式，`.gitattributes` 已锁定禁止转换；**请用记事本/VS Code 按 GBK 保存**，若另存为 UTF-8 会出现乱码或命令被拆散（详见常见问题） |
-| Python | Python 3（仅 `adb_auth_mgr.py` / `adb-auth-mgr.bat` 需要） |
+| Python | Python 3（仅 `adb_auth_mgr.py` / `adb-auth-mgr.bat` 需要；macOS 上命令为 `python3`） |
+| macOS | 支持，见 **2.5 macOS 支持**：核心 Python 工具、`wifi-adb.sh`、`cast.sh` 可直接使用；bat / TWRP 引导流程仅限 Windows |
 | adb | **无需预先安装**——脚本会自动检测，缺失则自动下载到本目录 `platform-tools\` |
 | scrcpy | **无需预先安装**——仅 `cast.bat` 投屏需要，缺失时按 Y 自动下载最新版到 `scrcpy\`（与 `platform-tools\` 分离） |
 | 设备 | 已开启 USB 调试；`adb devices` 显示 `device` |
@@ -131,6 +136,49 @@ scripts\twrp\twrp-bootstrap.bat
 rem 方式二：命令行即时传入密码（注意会留在命令行历史中）
 scripts\twrp\twrp-bootstrap.bat 222222
 ```
+
+### 2.5 macOS 支持
+
+macOS 上可直接使用**核心授权工具与日常连接/投屏工具**；TWRP 救机引导与 Windows 批处理流程仅限 Windows（bat 无法在 macOS 运行）。
+
+**环境要求**：macOS 13+；Python 3（`python3`，macOS 自带或 Xcode CLT 提供）；`curl` / `unzip`（系统自带）；投屏需要 Homebrew（`brew install scrcpy`）。
+
+**可用命令**：
+
+```bash
+python3 scripts/tools/adb_auth_mgr.py list            # 核心工具全子命令（含 --twrp 的部分需在 Windows 走 TWRP 流程）
+bash scripts/tools/wifi-adb.sh                        # 无线 adb 连接（等价 wifi-adb.bat）
+bash scripts/tools/wifi-adb.sh 192.0.2.10             # 指定 IP
+bash scripts/tools/cast.sh                            # 投屏（有线优先；缺 scrcpy 按 Y 走 brew install scrcpy）
+```
+
+**adb 定位顺序**（`lib/_ensure_adb.sh`）：`ADB_BIN` 环境变量 → 项目 `platform-tools/adb` → `PATH`（含 `/opt/homebrew/bin`）→ Android Studio 默认 SDK `~/Library/Android/sdk/platform-tools/adb` → 自动下载 darwin 版 platform-tools 并 `chmod 755`。
+
+**权限限制处理**：
+- **Gatekeeper 隔离**：浏览器手动下载的 adb/scrcpy 会带 `com.apple.quarantine` 属性，首次运行被 macOS 拦截。`_ensure_adb.sh` 与 `_download_adb.sh` 会自动 `xattr -d` 清除；手动安装的包需自行执行 `xattr -dr com.apple.quarantine <目录>`。
+- **本地网络权限**（macOS 13+ 首次）：无线 `adb connect` 时系统可能弹"允许 Terminal 访问本地网络"，允许一次即可。
+- USB 访问：adb 走 IOKit，无需安装驱动，无需额外授权。
+
+**窗口缩放与深色模式**：scrcpy 原生支持 Retina/HiDPI，无需额外参数；深色模式跟随系统，无适配工作。终端工具不涉及 GUI 主题。
+
+**键盘习惯**：脚本内 Y/N 询问均为 `read` 交互，回车默认 N；中断用 `Ctrl-C`（Windows 的 `pause` / `choice` 习惯在 macOS 上以 `Ctrl-C` / 回车代替）。
+
+**已知限制**：`workflow.bat`、`twrp-bootstrap.bat`、`twrp-keys.bat`、`adb-auth-a/b.bat`、`usb-mtp-adb.bat` 等 bat 流程 Windows 专属；TWRP 阶段的 `--twrp` Python 功能在 macOS 上需自行将设备导入 recovery 后手动调用（无 bat 引导）。
+
+**macOS 兼容性验证清单**（发布前建议逐项过一遍）：
+
+| # | 场景 | 预期 |
+|---|---|---|
+| 1 | 无 adb 时 `bash scripts/tools/wifi-adb.sh` | 自动下载 darwin platform-tools 到 `platform-tools/`，`chmod 755` 生效，可执行 |
+| 2 | 手动解压的 adb 带 quarantine | `_ensure_adb.sh` 自动清除，无 Gatekeeper 弹窗 |
+| 3 | `python3 scripts/tools/adb_auth_mgr.py list` | 中文输出无乱码（UTF-8 终端）；`~/.android/adbkey.pub` 指纹与 Windows 侧一致 |
+| 4 | `ensure-local` 写入 + 手机重启 | 重启后 USB / 无线均直接 `device`（与 Windows 端到端结论一致） |
+| 5 | `brew install scrcpy` 后 `bash scripts/tools/cast.sh` | 有线设备优先投屏，Retina 窗口缩放正常 |
+| 6 | 无线 `adb connect`（macOS 13+） | 首次弹"本地网络"权限，允许后连接成功 |
+| 7 | 大小写敏感文件系统 | 项目放在默认 APFS（大小写敏感与否均可）下，`platform-tools/adb` 小写路径解析正确 |
+| 8 | 同一 `adb_auth_backups/` 与公钥在 Windows/macOS 间共用 | 路径分隔符无残留；备份文件可互相读取 |
+| 9 | `Ctrl-C` 中断脚本 | 无残留 adb server / 进程 |
+| 10 | 深色模式下终端与 scrcpy | 输出可读、窗口主题正常 |
 
 
 ---
@@ -472,7 +520,7 @@ su -c 'setprop persist.sys.usb.config mtp,adb; setprop sys.usb.config mtp,adb'
 
 ---
 
-### 3.13 内部辅助脚本 —— `_ensure_adb.bat` / `_download_adb.ps1` / `_twrp_common.bat` / `_twrp_secret.ps1`
+### 3.13 内部辅助脚本 —— `_ensure_adb.bat` / `_download_adb.ps1` / `_twrp_common.bat` / `_twrp_secret.ps1`（macOS/Linux 对应 `.sh` 版见 2.5 节）
 
 **功能**：统一负责 adb 的定位与自动安装，被上述所有 bat 脚本在启动时调用。一般无需手动运行。
 
