@@ -20,7 +20,9 @@
 
 ```
 adb-verify/
-├─ workflow.bat               ★ 一键完整工作流（TWRP救机→系统态固化→无线连接→投屏，双击即用）
+├─ workflow.bat               ★ 一键完整工作流（Windows，双击即用）
+├─ workflow.sh                ★ 一键完整工作流（macOS/Linux，bash 运行）
+├─ workflow.command           ★ macOS Finder 双击入口（自动打开 Terminal 运行 workflow.sh）
 ├─ README.md                  本说明文档
 ├─ CHANGELOG.md               版本变更记录
 ├─ lib/                       【内部辅助】被上层脚本调用，一般无需手动运行
@@ -30,18 +32,24 @@ adb-verify/
 │  ├─ _download_adb.sh          下载并解压 Google platform-tools（macOS/Linux 版）
 │  ├─ _download_scrcpy.ps1      下载最新版 Windows scrcpy 到独立目录 scrcpy\
 │  ├─ _twrp_common.bat          TWRP 公共逻辑（设备检测/密码获取/解密校验/推送）
+│  ├─ _twrp_common.sh           TWRP 公共逻辑（macOS/Linux 版，供 workflow.sh 各阶段复用）
+│  ├─ _ensure_local_auth.bat    本机公钥固化包装（Windows）
+│  ├─ _ensure_local_auth.sh     本机公钥固化包装（macOS/Linux）
 │  └─ _twrp_secret.ps1          密码读取辅助（读 json / 隐藏交互输入，纯 ASCII 兼容 PS 5.1）
 ├─ scripts/
 │  ├─ twrp/                   【TWRP 阶段】手机停在 recovery 时使用
-│  │  ├─ twrp-bootstrap.bat       在 recovery 中启用 ADB 的一键引导（解密+写公钥+配置+开机兜底安装）
+│  │  ├─ twrp-bootstrap.bat       在 recovery 中启用 ADB 的一键引导（Windows）
+│  │  ├─ twrp-bootstrap.sh        在 recovery 中启用 ADB 的一键引导（macOS/Linux）
 │  │  ├─ twrp_auth.sh             手机端认证/授权逻辑（install-key/a/b/config/install-autoboot/status）
 │  │  ├─ twrp-keys.bat            【TWRP】公钥读取/导出/移除（包装 adb_auth_mgr.py --twrp，双击默认 list）
 │  │  ├─ twrp_secret.example.json 密码模板（password 主用户 / password2 第二用户）
 │  │  └─ twrp_secret.json         真实密码文件（运行时生成，已被 git 忽略）
 │  ├─ system/                 【系统阶段】手机已开机进系统时使用
-│  │  ├─ usb-mtp-adb.bat          USB 复合设备设为 mtp,adb 并固化（含开机脚本安装）
-│  │  ├─ 99-adb-auto.sh           Magisk 开机脚本（TWRP 阶段 install-autoboot 安装；usb-mtp-adb.bat 阶段幂等重装）
-│  │  ├─ adb-auth-a.bat           切换到认证模式 A（TWRP/系统双环境，安全，推荐）
+│  │  ├─ usb-mtp-adb.bat          USB 复合设备设为 mtp,adb 并固化（Windows）
+│  │  ├─ usb-mtp-adb.sh           USB 复合设备设为 mtp,adb 并固化（macOS/Linux）
+│  │  ├─ 99-adb-auto.sh           Magisk 开机脚本（TWRP 阶段 install-autoboot 安装；usb-mtp-adb.sh 阶段幂等重装）
+│  │  ├─ adb-auth-a.bat           切换到认证模式 A（Windows，TWRP/系统双环境，安全，推荐）
+│  │  ├─ adb-auth-a.sh            切换到认证模式 A（macOS/Linux，TWRP/系统双环境，安全，推荐）
 │  │  └─ adb-auth-b.bat           切换到认证模式 B（TWRP/系统双环境，实验性，实测无效）
 │  └─ tools/                  【日常工具】连接、投屏与授权管理
 │     ├─ adb_auth_mgr.py          核心 Python 工具（list / verify / add / export / remove）
@@ -83,10 +91,10 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 
 | 项目 | 要求 |
 |---|---|
-| 操作系统 | Windows（bat 脚本）；Python 工具本身跨平台 |
+| 操作系统 | Windows（bat 脚本）；macOS / Linux（sh 脚本）；Python 工具本身跨平台 |
 | bat 文件编码 | **GBK + CRLF**（适配中文 Windows 的 cmd 936 代码页）。所有 `.bat` 均为该格式，`.gitattributes` 已锁定禁止转换；**请用记事本/VS Code 按 GBK 保存**，若另存为 UTF-8 会出现乱码或命令被拆散（详见常见问题） |
-| Python | Python 3（仅 `adb_auth_mgr.py` / `adb-auth-mgr.bat` 需要；macOS 上命令为 `python3`） |
-| macOS | 支持，见 **2.5 macOS 支持**：核心 Python 工具、`wifi-adb.sh`、`cast.sh` 可直接使用；bat / TWRP 引导流程仅限 Windows |
+| Python | Python 3（`adb_auth_mgr.py` / `adb-auth-mgr.bat` 需要；macOS 上命令为 `python3`，一键工作流固化公钥时必需） |
+| macOS | 完整支持一键工作流，见 **2.5 macOS 支持**：`workflow.command` 双击或 `bash workflow.sh` 串接 TWRP、系统态、无线与投屏全流程 |
 | adb | **无需预先安装**——脚本会自动检测，缺失则自动下载到本目录 `platform-tools\` |
 | scrcpy | **无需预先安装**——仅 `cast.bat` 投屏需要，缺失时按 Y 自动下载最新版到 `scrcpy\`（与 `platform-tools\` 分离） |
 | 设备 | 已开启 USB 调试；`adb devices` 显示 `device` |
@@ -94,22 +102,27 @@ uint32(小端) modulus长度(通常为256) + 256字节 modulus + uint32(小端) 
 
 ### 2.2 一键完整工作流（推荐）
 
-**双击根目录 `workflow.bat`**，自动按顺序执行六个阶段：
+- **Windows**：双击根目录 `workflow.bat`。
+- **macOS**：双击根目录 `workflow.command`（自动打开 Terminal），或在终端执行 `bash workflow.sh`。
+- **Linux / Git Bash**：执行 `bash workflow.sh`。
 
-| 阶段 | 动作 | 调用脚本 |
-|---|---|---|
-| 1/6 | TWRP 引导（解密+写公钥+usb config+模式A） | `scripts\twrp\twrp-bootstrap.bat` |
-| 2/6 | 自动重启进系统并轮询等待 adb 就绪 | （内置） |
-| 3/6 | **验收**：只读检查 `persist.sys.usb.config` 含 mtp、`service.adb.tcp.port`=5555、`sys.usb.state` 含 adb；三项全达标（开机兜底已自动固化）则**跳过阶段 4/5**，否则照常执行 | （内置） |
-| 4/6 | USB 固化 mtp,adb + 安装开机脚本（幂等修复，兜底未生效时才会跑到） | `scripts\system\usb-mtp-adb.bat` |
-| 5/6 | **认证固化**：先固化本机公钥（`adb_keys` + `/data/adb/adb_pubkey.txt`），再切模式 A；公钥必须在 adbd 重启前写入；末尾自动调用无线重连 | `scripts\system\adb-auth-a.bat` → `scripts\tools\wifi-adb.bat` |
-| 6/6 | scrcpy 投屏（Y/N 询问） | `scripts\tools\cast.bat` |
+脚本自动按顺序执行六个阶段：
+
+| 阶段 | 动作 | Windows 调用 | macOS/Linux 调用 |
+|---|---|---|---|
+| 1/6 | TWRP 引导（解密+写公钥+usb config+模式A） | `scripts\twrp\twrp-bootstrap.bat` | `scripts/twrp/twrp-bootstrap.sh` |
+| 2/6 | 自动重启进系统并轮询等待 adb 就绪 | （内置） | （内置） |
+| 3/6 | **验收**：只读检查 `persist.sys.usb.config` 含 mtp、`service.adb.tcp.port`=5555、`sys.usb.state` 含 adb；三项全达标（开机兜底已自动固化）则**跳过阶段 4/5**，否则照常执行 | （内置） | （内置） |
+| 4/6 | USB 固化 mtp,adb + 安装开机脚本（幂等修复，兜底未生效时才会跑到） | `scripts\system\usb-mtp-adb.bat` | `scripts/system/usb-mtp-adb.sh` |
+| 5/6 | **认证固化**：先固化本机公钥（`adb_keys` + `/data/adb/adb_pubkey.txt`），再切模式 A；公钥必须在 adbd 重启前写入；末尾自动调用无线重连 | `scripts\system\adb-auth-a.bat` → `scripts\tools\wifi-adb.bat` | `scripts/system/adb-auth-a.sh` → `scripts/tools/wifi-adb.sh` |
+| 6/6 | scrcpy 投屏（Y/N 询问） | `scripts\tools\cast.bat` | `scripts/tools/cast.sh` |
 
 - 设备**已在系统态**时，阶段 1/2/3 自动跳过，从阶段 4 开始，可重复执行。
 - 阶段 3 验收通过（开机兜底 `99-adb-auto.sh` 已自动完成固化）时，阶段 4/5 整体跳过——TWRP 阶段的 `install-autoboot` + Magisk 开机兜底已覆盖其写入职责；但该分支仍会执行一次公钥自检，确认公钥确实已固化。
 - 阶段 5 的“先固化公钥、再切模式 A”是“弹窗只点确定、未勾一律允许”场景的关键：MIUI/HyperOS 此时只在内存放行，`adb_keys` 不落盘；模式 A 会重启 adbd，若不先固化公钥，当前电脑立刻变 `unauthorized`，后续阶段因 `adb shell` 不可用而全部失败。
 - 工作流内部用 `WF_ADB_READY` / `WF_DEV` / `WF_KEY_ENSURED` 三个环境变量去重：adb 只定位一次、设备 serial 复用一次、公钥只固化一次；各子脚本单独运行时门控变量不存在，行为不变。
-- 密码处理与 `twrp-bootstrap.bat` 相同（`scripts\twrp\twrp_secret.json` / 运行时隐藏输入）。
+- 密码处理与 `twrp-bootstrap.bat` 相同（`scripts\twrp\twrp_secret.json` / 运行时隐藏输入）；macOS 上使用 `read -s` 隐藏输入，非交互终端下第二用户解锁与投屏询问默认 N。
+- macOS 上 `workflow.sh` 的 `WF_ADB_READY` / `WF_DEV` / `WF_KEY_ENSURED` 门控与 Windows 完全等价，避免 adb 定位、设备扫描和公钥固化重复执行。
 - 任一阶段失败即中止并提示排查方向。
 
 ### 2.3 分步使用（系统已能进、adb 已连通）
@@ -139,14 +152,30 @@ scripts\twrp\twrp-bootstrap.bat 222222
 
 ### 2.5 macOS 支持
 
-macOS 上可直接使用**核心授权工具与日常连接/投屏工具**；TWRP 救机引导与 Windows 批处理流程仅限 Windows（bat 无法在 macOS 运行）。
+macOS 已提供**完整的一键工作流**：`workflow.sh` 串接 TWRP 引导 → 重启等待 → 开机兜底验收 → USB 固化 → 公钥与模式 A 固化 → 可选投屏；对应 Windows 的每个 BAT 阶段都有原生 `.sh` 实现，不需要 Wine，也不依赖 Windows 批处理解释器。
 
-**环境要求**：macOS 13+；Python 3（`python3`，macOS 自带或 Xcode CLT 提供）；`curl` / `unzip`（系统自带）；投屏需要 Homebrew（`brew install scrcpy`）。
+**环境要求**：macOS 13+；Python 3（`python3`，用于读取 `twrp_secret.json` 和固化公钥，必需）；`curl` / `unzip`（系统自带）；系统态阶段需要 Magisk root；TWRP 阶段需要在 TWRP 中开启 ADB 并已解密 data；投屏需要 Homebrew（`brew install scrcpy`）。
 
-**可用命令**：
+**一键入口**：
 
 ```bash
-python3 scripts/tools/adb_auth_mgr.py list            # 核心工具全子命令（含 --twrp 的部分需在 Windows 走 TWRP 流程）
+bash workflow.sh                                     # Terminal / Linux / Git Bash 入口
+open workflow.command                                # 或 Finder 双击 workflow.command，自动打开 Terminal
+```
+
+`workflow.command` 需要可执行位；通过 Git 检出时已保留，若解压后丢失可执行位，执行一次：
+
+```bash
+chmod +x workflow.sh workflow.command lib/*.sh scripts/twrp/*.sh scripts/system/*.sh scripts/tools/*.sh
+```
+
+**分步命令**：
+
+```bash
+python3 scripts/tools/adb_auth_mgr.py list            # 核心授权工具
+bash scripts/twrp/twrp-bootstrap.sh [password] [password2]  # TWRP 引导（macOS 版）
+bash scripts/system/usb-mtp-adb.sh                    # USB 固化 mtp,adb + 开机脚本（macOS 版）
+bash scripts/system/adb-auth-a.sh                     # 先固化公钥再切模式 A，并恢复无线（macOS 版）
 bash scripts/tools/wifi-adb.sh                        # 无线 adb 连接（等价 wifi-adb.bat）
 bash scripts/tools/wifi-adb.sh 192.0.2.10             # 指定 IP
 bash scripts/tools/cast.sh                            # 投屏（有线优先；缺 scrcpy 按 Y 走 brew install scrcpy）
@@ -161,15 +190,15 @@ bash scripts/tools/cast.sh                            # 投屏（有线优先；
 
 **窗口缩放与深色模式**：scrcpy 原生支持 Retina/HiDPI，无需额外参数；深色模式跟随系统，无适配工作。终端工具不涉及 GUI 主题。
 
-**键盘习惯**：脚本内 Y/N 询问均为 `read` 交互，回车默认 N；中断用 `Ctrl-C`（Windows 的 `pause` / `choice` 习惯在 macOS 上以 `Ctrl-C` / 回车代替）。
+**键盘习惯**：Y/N 询问均为 `read` 交互，回车默认 N；TWRP 密码用 `read -s` 隐藏输入；中断用 `Ctrl-C`（Windows 的 `pause` / `choice` 习惯在 macOS 上以 `Ctrl-C` / 回车代替）。
 
-**已知限制**：`workflow.bat`、`twrp-bootstrap.bat`、`twrp-keys.bat`、`adb-auth-a/b.bat`、`usb-mtp-adb.bat` 等 bat 流程 Windows 专属；TWRP 阶段的 `--twrp` Python 功能在 macOS 上需自行将设备导入 recovery 后手动调用（无 bat 引导）。
+**已知限制**：`workflow.bat` 与其余 `.bat` 文件仍为 Windows 专属；macOS 一键流程使用对应的 `.sh` 文件。`twrp-keys.bat` 与实验性的 `adb-auth-b.bat` 尚未提供 `.sh` 等价实现；TWRP 公钥管理可直接调用 `python3 scripts/tools/adb_auth_mgr.py --twrp ...`。
 
 **macOS 兼容性验证清单**（发布前建议逐项过一遍）：
 
 | # | 场景 | 预期 |
 |---|---|---|
-| 1 | 无 adb 时 `bash scripts/tools/wifi-adb.sh` | 自动下载 darwin platform-tools 到 `platform-tools/`，`chmod 755` 生效，可执行 |
+| 1 | 无 adb 时 `bash workflow.sh` | 自动下载 darwin platform-tools 到 `platform-tools/`，`chmod 755` 生效，可执行 |
 | 2 | 手动解压的 adb 带 quarantine | `_ensure_adb.sh` 自动清除，无 Gatekeeper 弹窗 |
 | 3 | `python3 scripts/tools/adb_auth_mgr.py list` | 中文输出无乱码（UTF-8 终端）；`~/.android/adbkey.pub` 指纹与 Windows 侧一致 |
 | 4 | `ensure-local` 写入 + 手机重启 | 重启后 USB / 无线均直接 `device`（与 Windows 端到端结论一致） |
@@ -179,6 +208,10 @@ bash scripts/tools/cast.sh                            # 投屏（有线优先；
 | 8 | 同一 `adb_auth_backups/` 与公钥在 Windows/macOS 间共用 | 路径分隔符无残留；备份文件可互相读取 |
 | 9 | `Ctrl-C` 中断脚本 | 无残留 adb server / 进程 |
 | 10 | 深色模式下终端与 scrcpy | 输出可读、窗口主题正常 |
+| 11 | 系统态设备运行 `bash workflow.sh` | 跳过阶段 1/2/3，从阶段 4 开始；adb 定位与设备扫描不重复 |
+| 12 | TWRP 设备运行 `bash workflow.sh` | 阶段 1 完成解密、推送与公钥写入，阶段 2 等待系统态上线，阶段 3 只读验收 |
+| 13 | Finder 双击 `workflow.command` | Terminal 自动打开并在项目根目录运行 `workflow.sh` |
+| 14 | `scripts/twrp/twrp_secret.json` 含主用户与第二用户密码 | 阶段 1 隐藏读取主密码，检测到用户10时按提示解锁第二用户 |
 
 
 ---
@@ -189,9 +222,11 @@ bash scripts/tools/cast.sh                            # 投屏（有线优先；
 
 **功能**：把六个阶段串成一次执行：TWRP 引导 → 重启进系统并等待 → 验收（开机兜底是否已固化）→ USB 固化（mtp,adb + 开机脚本）→ 认证固化（本机公钥 + 模式 A，并自动恢复无线连接）→ 可选投屏。自动探测设备状态：已在系统态则跳过阶段 1/2/3 从阶段 4 开始，可重复执行。
 
-**使用命令**：双击运行，或 `workflow.bat`（无参数）。
+**使用命令**：Windows 双击运行，或 `workflow.bat`（无参数）；macOS 双击 `workflow.command`，或执行 `bash workflow.sh`（无参数）。
 
-**依赖**：见各阶段对应脚本（第三节其余小节）；阶段 1 需 TWRP 密码（`scripts\twrp\twrp_secret.json` 或运行时输入），阶段 3/4 需系统态 root。
+**macOS 入口**：`workflow.sh` 与 `workflow.bat` 使用相同阶段编号、门控变量与失败即中止策略；内部依次调用 `scripts/twrp/twrp-bootstrap.sh`、`scripts/system/usb-mtp-adb.sh`、`scripts/system/adb-auth-a.sh`、`scripts/tools/wifi-adb.sh`、`scripts/tools/cast.sh`。`workflow.command` 只是 Finder 双击包装，负责切换项目根目录并启动 Terminal。
+
+**依赖**：见各阶段对应脚本（第三节其余小节）；阶段 1 需 TWRP 密码（`scripts/twrp/twrp_secret.json` 或运行时隐藏输入），阶段 3/4 需系统态 root；macOS 上 Python 3 为必需依赖。
 
 **注意事项**：子脚本以 `WF_NOPAUSE` 模式串联，中途不逐个暂停；任一阶段失败立即中止并提示排查方向。若阶段 2 等待超时（5 分钟），按提示单独重跑阶段 3/4 对应脚本即可（`adb-auth-a.bat` 末尾会自动恢复无线连接）。
 
@@ -520,9 +555,11 @@ su -c 'setprop persist.sys.usb.config mtp,adb; setprop sys.usb.config mtp,adb'
 
 ---
 
-### 3.13 内部辅助脚本 —— `_ensure_adb.bat` / `_download_adb.ps1` / `_twrp_common.bat` / `_twrp_secret.ps1`（macOS/Linux 对应 `.sh` 版见 2.5 节）
+### 3.13 内部辅助脚本 —— `_ensure_adb` / `_download_adb` / `_twrp_common` / `_ensure_local_auth` / `_twrp_secret`
 
-**功能**：统一负责 adb 的定位与自动安装，被上述所有 bat 脚本在启动时调用。一般无需手动运行。
+**功能**：统一负责 adb 定位与自动安装、TWRP 设备选择/等待/解密校验/推送、本机公钥固化，以及 JSON 密码读取与隐藏输入。上层工作流脚本在启动时调用，一般无需手动运行。Windows 使用 `.bat` / `.ps1`；macOS/Linux 使用 `.sh`（见 2.5 节）。
+
+`_twrp_common.sh` 提供与 Windows 侧同名函数：`pick_device`、`wait_device`、`get_password`、`get_password2`、`check_user2`、`check_decrypted`、`push_helper`、`_push_file`，并额外提供 `shell_quote` 以安全传递含特殊字符的 TWRP 密码。`_ensure_local_auth.sh` 在 macOS 上把“找不到 Python 3”视为错误而不是跳过，避免在公钥未固化时继续切换到模式 A。
 
 **使用命令**（供二次开发引用）：
 

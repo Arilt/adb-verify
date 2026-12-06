@@ -6,11 +6,13 @@
 
 ## [1.5.0] - 2026-12-04
 
-> 本轮迭代：TWRP 公钥管理与工作流阶段重编号。
+> 本轮迭代：macOS 适配与一键工作流。
 
 ### Added
 
 - **macOS 适配（核心工具 + 日常连接/投屏）**：`adb_auth_mgr.py` 补充 macOS Android Studio 默认 SDK 路径（`~/Library/Android/sdk/platform-tools/adb`）探测与 macOS/Linux 用法示例；新增 `lib/_ensure_adb.sh`（等价 `_ensure_adb.bat`：`ADB_BIN` → 项目 `platform-tools` → `PATH` → SDK 路径 → 自动下载，自动 `chmod 755`并清除 Gatekeeper quarantine 属性）、`lib/_download_adb.sh`（curl 下载 darwin/linux platform-tools）、`scripts/tools/wifi-adb.sh`（等价 `wifi-adb.bat`：复用已有 :5555 → USB 探测 IP → connect → 授权等待 → ensure-local）、`scripts/tools/cast.sh`（等价 `cast.bat`：有线优先，缺 scrcpy 按 Y 走 `brew install scrcpy`；Windows 侧的代码页恢复与 DLL 迁移逻辑不适用于 macOS）。Windows 流程零改动；shell 文件由 `.gitattributes` 锁定 LF。README 新增 2.5 节（命令矩阵、权限限制、缩放/深色模式说明与 10 项 macOS 兼容性验证清单）。
+
+- **macOS 一键工作流**：新增 `workflow.sh` 与 Finder 双击入口 `workflow.command`，把 Windows `workflow.bat` 的六阶段完整移植到 macOS/Linux：TWRP 引导、重启等待、开机兜底验收、USB `mtp,adb` 固化、先固化公钥再切模式 A 并自动恢复无线、可选 scrcpy 投屏。系统态设备自动跳过阶段 1/2/3；`WF_ADB_READY` / `WF_DEV` / `WF_KEY_ENSURED` 门控与 Windows 等价。配套新增 `lib/_twrp_common.sh`（设备选择/等待、TWRP 密码读取、解密校验、第二用户检测、辅助文件推送与重试）、`lib/_ensure_local_auth.sh`（macOS 缺 Python 3 时失败而非跳过）、`scripts/twrp/twrp-bootstrap.sh`、`scripts/system/usb-mtp-adb.sh`、`scripts/system/adb-auth-a.sh`。README 的目录树、2.1/2.2/2.5/3.1/3.13 与验证清单同步更新。
 
 ## [1.4.0] - 2026-12-04
 

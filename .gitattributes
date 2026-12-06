@@ -7,3 +7,4 @@
 # CRLF leaves a trailing \r on every line -> "syntax error: unexpected 'in'"
 # and paths like /data/.../adb_keys\r -> "inaccessible or not found".
 *.sh text eol=lf
+*.command text eol=lf
