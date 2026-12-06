@@ -18,7 +18,8 @@ adb_auth_mgr.py - ADB 信任主机授权管理工具
 用法：
   python adb_auth_mgr.py --help
   python adb_auth_mgr.py list
-  python adb_auth_mgr.py verify C:\\Users\\me\\.android\\adbkey.pub
+  python adb_auth_mgr.py verify C://Users//me//.android//adbkey.pub       # Windows
+  python3 adb_auth_mgr.py verify ~/.android/adbkey.pub               # macOS/Linux
   python adb_auth_mgr.py add   C:\\Users\\me\\.android\\adbkey.pub --comment "MyPC@Desk"
   python adb_auth_mgr.py add   newhost.pub --dry-run
   python adb_auth_mgr.py ensure-local   # 弹窗点过确定后，固化本机公钥
@@ -144,6 +145,12 @@ def resolve_adb():
         found = shutil.which("adb")
         if found:
             _RESOLVED_ADB = found
+    # 3.5) macOS: Android Studio 默认 SDK 位置（通常不在 PATH 里）
+    if not _RESOLVED_ADB:
+        sdk_adb = os.path.expanduser(
+            "~/Library/Android/sdk/platform-tools/adb")
+        if os.path.isfile(sdk_adb):
+            _RESOLVED_ADB = sdk_adb
     # 4) legacy development path (original author's machine)
     if not _RESOLVED_ADB and os.name == "nt":
         legacy = r"F:\platform-tools\adb.exe"

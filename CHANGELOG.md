@@ -4,9 +4,17 @@
 
 ## [Unreleased]
 
-## [1.4.0] - 2026-12-04
+## [1.5.0] - 2026-12-04
 
 > 本轮迭代：TWRP 公钥管理与工作流阶段重编号。
+
+### Added
+
+- **macOS 适配（核心工具 + 日常连接/投屏）**：`adb_auth_mgr.py` 补充 macOS Android Studio 默认 SDK 路径（`~/Library/Android/sdk/platform-tools/adb`）探测与 macOS/Linux 用法示例；新增 `lib/_ensure_adb.sh`（等价 `_ensure_adb.bat`：`ADB_BIN` → 项目 `platform-tools` → `PATH` → SDK 路径 → 自动下载，自动 `chmod 755`并清除 Gatekeeper quarantine 属性）、`lib/_download_adb.sh`（curl 下载 darwin/linux platform-tools）、`scripts/tools/wifi-adb.sh`（等价 `wifi-adb.bat`：复用已有 :5555 → USB 探测 IP → connect → 授权等待 → ensure-local）、`scripts/tools/cast.sh`（等价 `cast.bat`：有线优先，缺 scrcpy 按 Y 走 `brew install scrcpy`；Windows 侧的代码页恢复与 DLL 迁移逻辑不适用于 macOS）。Windows 流程零改动；shell 文件由 `.gitattributes` 锁定 LF。README 新增 2.5 节（命令矩阵、权限限制、缩放/深色模式说明与 10 项 macOS 兼容性验证清单）。
+
+## [1.4.0] - 2026-12-04
+
+> 提交 `0024e92` - feat: TWRP 公钥管理与工作流阶段重编号。(#9)
 
 ### Added
 
