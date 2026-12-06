@@ -14,6 +14,10 @@
 
 - **macOS 一键工作流**：新增 `workflow.sh` 与 Finder 双击入口 `workflow.command`，把 Windows `workflow.bat` 的六阶段完整移植到 macOS/Linux：TWRP 引导、重启等待、开机兜底验收、USB `mtp,adb` 固化、先固化公钥再切模式 A 并自动恢复无线、可选 scrcpy 投屏。系统态设备自动跳过阶段 1/2/3；`WF_ADB_READY` / `WF_DEV` / `WF_KEY_ENSURED` 门控与 Windows 等价。配套新增 `lib/_twrp_common.sh`（设备选择/等待、TWRP 密码读取、解密校验、第二用户检测、辅助文件推送与重试）、`lib/_ensure_local_auth.sh`（macOS 缺 Python 3 时失败而非跳过）、`scripts/twrp/twrp-bootstrap.sh`、`scripts/system/usb-mtp-adb.sh`、`scripts/system/adb-auth-a.sh`。README 的目录树、2.1/2.2/2.5/3.1/3.13 与验证清单同步更新。
 
+### Fixed
+
+- **`remove` 删除后误报“复验通过”且公钥被框架写回**：原实现在 `setprop ctl.restart adbd` 后只固定 `sleep`，既不等待指定 serial 重新上线，也只回读 `adb_keys` 一层；设备重枚举窗口中的空读被当成“目标已删除”，于是打印 `[OK]`，随后 `list` 又看到同一指纹在永久层和临时层。修复：新增 `key_hits_in_layers()` 按 key_id 解析三层文件，`die_if_still_present()` 在任何重启前做文件层回读（三层任一仍存在即报错退出）；`remove` 默认不再主动重启 adbd（避免立刻触发 system_server 内存复活），改为显式 `--reboot`（彻底撤销，推荐）或 `--restart-adbd`（观察复活，等待设备上线后同时回读永久与临时层）。`purge` 也在重启前加入同样的三层文件层回读。删除前新增临时授权存储备份，并补齐 push/写入失败检查。README 的撤销流程与选项说明同步更新。
+
 ## [1.4.0] - 2026-12-04
 
 > 提交 `0024e92` - feat: TWRP 公钥管理与工作流阶段重编号。(#9)

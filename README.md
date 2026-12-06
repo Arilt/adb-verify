@@ -245,8 +245,8 @@ bash scripts/tools/cast.sh                            # 投屏（有线优先；
 | `add` | 写入公钥，授予永久免确认授权 | 是 |
 | `ensure-local` | 把本机公钥固化到永久层与开机源（修复弹窗只点“确定”的临时授权） | 是 |
 | `export` | 导出已信任公钥到本地文件（`--temp` 导出临时授权） | 否 |
-| `remove` | 移除指定公钥（自动清理 永久+临时+公钥源 三层并复验） | 是 |
-| `purge` | **彻底清除公钥**（永久+临时+公钥源三层，默认保留本机） | 是 |
+| `remove` | 移除指定公钥（清理 永久+临时+公钥源 三层，文件层回读后才允许重启） | 是 |
+| `purge` | **彻底清除公钥**（永久+临时+公钥源三层，默认保留本机；重启前做文件层回读） | 是 |
 
 **TWRP 模式（`--twrp`）**：设备处于 recovery（TWRP）时，adb shell 本身即 root（无需 su），
 可对同一套存储（`adb_keys` / `adb_temp_keys.xml` / 公钥源）执行 list / verify / export / remove / purge。
@@ -270,6 +270,17 @@ python adb_auth_mgr.py purge all --include-local        rem 连本机一起清�
 - ①③ 按公钥 base64 前缀过滤后 cat 回写原文件（保留 inode/属主/权限/SELinux 上下文）。
 - ④ 只能靠重启清空；清除后务必重启手机再 `list` 校验，否则 adbd 一重启内存里的公钥会重新落盘。
 - 三个存储修改前均自动备份到 `adb_auth_backups\`。
+
+**`remove`（单条撤销）**：默认只做文件层删除，**不重启 adbd**——因为重启 adbd 会让 `system_server` 内存中的已确认公钥集合重新落盘，造成“删完又出现”。三层文件删除后会按 key_id 回读校验，任一仍存在即报错退出，不再误报成功：
+
+```bat
+python adb_auth_mgr.py remove 3                  rem 删除后只做文件层校验，不重启 adbd
+python adb_auth_mgr.py remove C6:5F:41:5A --reboot      rem 三层清除后直接重启手机，彻底清空框架内存（推荐）
+python adb_auth_mgr.py remove 3 --restart-adbd    rem 仅观察是否会被框架复活；等待设备上线后回读永久+临时层
+```
+
+- `--reboot` 与 `--restart-adbd` 互斥。若移除的是当前电脑的公钥，重启后本机可能变 `unauthorized`，需改用另一台已授权电脑或 TWRP 校验。
+- 删除前备份 `adb_keys`、`adb_temp_keys.xml` 与 `/data/adb/adb_pubkey.txt`（存在时）；push 或写入失败会中止并保留备份。
 
 **`export --temp`（导出临时授权公钥）**：手机弹窗手动确认的公钥只进入临时授权存储
 `/data/misc/adb/adb_temp_keys.xml`，**不进** `/data/adb/adb_pubkey.txt` 公钥源——MIUI 每次开机重建
@@ -385,6 +396,8 @@ python adb_auth_mgr.py [--serial 设备序列号] add 公钥文件路径 [--comm
 | 公钥文件不存在 / 格式无效 | 报错并退出，不修改设备 |
 | push / 写入失败 | 报错并给出原因，本地临时文件会被清理 |
 | 写入后回读不到公钥 | 输出 `[WARN]`，提示检查 |
+| `remove` 文件层回读仍发现目标公钥 | 报错退出，不继续重启，避免框架复活后误判成功 |
+| `remove --restart-adbd` 后公钥被框架写回 | 明确警告 `system_server` 内存复活，并提示改用 `--reboot` |
 | 原授权列表非空 | 写入前自动备份，可随时回滚 |
 
 **回滚方法**：用备份文件覆盖设备上的 `adb_keys` 即可，例如
@@ -792,7 +805,7 @@ python adb_auth_mgr.py list
    | 临时授权 | `/data/misc/adb/adb_temp_keys.xml` | 框架的 always-allow 记录，`remove` 会同步清理 |
    | 框架内存 | `system_server` 的已确认公钥集合 | **重启 adbd 时会把集合内所有公钥重新落盘**（实测即使该 PC 未连接） |
 
-   因此 `remove` 在重启 adbd 后会自动复验：若公钥被框架重新写回，会打印明确警告——**请重启手机**（清空框架内存）后重新执行 `remove`，再用 `list` 校验。本项目设备上被 `install-autoboot` 加入 `/data/adb/adb_pubkey.txt` 公钥源的公钥也会在每次开机被 `99-adb-auto.sh` 补回，撤销前需确认源中无此公钥。
+   `remove` 会先删除三层文件并按 key_id 回读校验；默认**不重启 adbd**，避免 `system_server` 内存把公钥重新写回后误报成功。彻底撤销请加 `--reboot` 直接重启手机清空框架内存；若移除的是当前电脑的公钥，重启后需改用另一台已授权电脑或 TWRP 运行 `list` 校验。若只想观察是否被框架复活，可加 `--restart-adbd`，脚本会等待设备重新上线后同时回读永久层与临时层。本项目设备上被 `install-autoboot` 加入 `/data/adb/adb_pubkey.txt` 公钥源的公钥也会在每次开机被 `99-adb-auto.sh` 补回，撤销前需确认源中无此公钥。
 7. **备份回滚**：`adb_auth_backups\` 中的备份可直接 push 回设备覆盖 `adb_keys` 后重启 adbd（命令见 3.5）。
 
 ---
