@@ -245,40 +245,47 @@ bash scripts/tools/cast.sh                            # 投屏（有线优先；
 | `add` | 写入公钥，授予永久免确认授权 | 是 |
 | `ensure-local` | 把本机公钥固化到永久层与开机源（修复弹窗只点“确定”的临时授权） | 是 |
 | `export` | 导出已信任公钥到本地文件（`--temp` 导出临时授权） | 否 |
-| `remove` | 移除指定公钥（清理 永久+临时+公钥源 三层，文件层回读后才允许重启） | 是 |
-| `purge` | **彻底清除公钥**（永久+临时+公钥源三层，默认保留本机；重启前做文件层回读） | 是 |
+| `remove` | **统一移除/清理入口**（原 remove+purge 合并）：`remove <序号|指纹前缀>` 单键三层移除；`remove all [--include-local]` 批量清理（默认保留本机） | 是 |
+| `purge` | [兼容别名] 等价于 `remove`，语法不变，建议改用 `remove` | 是 |
 
 **TWRP 模式（`--twrp`）**：设备处于 recovery（TWRP）时，adb shell 本身即 root（无需 su），
-可对同一套存储（`adb_keys` / `adb_temp_keys.xml` / 公钥源）执行 list / verify / export / remove / purge。
+可对同一套存储（`adb_keys` / `adb_temp_keys.xml` / 公钥源）执行 list / verify / export / remove（含 purge 兼容别名）。
 前提：data 已解密（`twrp decrypt`），否则工具报错并提示先解密。与系统态的差异：
 接受 recovery 状态设备；无需 adbd 重启与"框架内存复活"复验（TWRP 无 system_server）。日常用 `scripts\twrp\twrp-keys.bat` 包装（详见 4.7 节）。
 
-**`purge`（彻底清除）**：公钥实际存在于 4 层——① `adb_keys`（永久）、② `adb_temp_keys.xml`（临时，
+**`remove`（统一移除/清理入口，原 `remove` + `purge` 合并）**：公钥实际存在于 4 层——① `adb_keys`（永久）、② `adb_temp_keys.xml`（临时，
 ABX 二进制 XML）、③ `/data/adb/adb_pubkey.txt`（开机公钥源，`99-adb-auto.sh` 每次开机整份追加回
-`adb_keys`）、④ `system_server` 内存中的已确认公钥集合。`remove` 只覆盖 ①②③ 的单条移除；
-`purge` 面向批量清除场景：
+`adb_keys`）、④ `system_server` 内存中的已确认公钥集合。`remove` 通过目标参数区分两种行为：
 
 ```bat
-python adb_auth_mgr.py purge all                        rem 清除全部非本机公钥（三层），保留本机
-python adb_auth_mgr.py purge 6A:CA:E5:11 --dry-run      rem 预览指定指纹的清除效果
-python adb_auth_mgr.py purge all --reboot               rem 清除后自动重启（清空框架内存 ④）
-python adb_auth_mgr.py purge all --include-local        rem 连本机一起清（公钥源清空，开机不再自动恢复）
+rem —— 单键移除：序号或指纹前缀（三层联动清理）——
+python adb_auth_mgr.py remove 3                         rem 按 list 序号移除；只做文件层校验，不重启 adbd
+python adb_auth_mgr.py remove C6:5F:41:5A               rem 按指纹前缀移除（三层匹配，含仅存在于临时层/公钥源的记录）
+python adb_auth_mgr.py remove C6:5F:41:5A --reboot      rem 三层清除后直接重启手机，彻底清空框架内存 ④（推荐）
+python adb_auth_mgr.py remove 3 --restart-adbd          rem 仅观察是否会被框架复活；等待设备上线后回读三层
+python adb_auth_mgr.py remove C6:5F:41:5A --dry-run     rem 预览将移除的公钥及其所在层
+
+rem —— 批量清理：all（原 purge all）——
+python adb_auth_mgr.py remove all                       rem 清除全部非本机公钥（三层），保留本机
+python adb_auth_mgr.py remove all --dry-run             rem 预览将清除/保留的公钥清单
+python adb_auth_mgr.py remove all --reboot              rem 清除后自动重启（清空框架内存 ④）
+python adb_auth_mgr.py remove all --include-local       rem 连本机一起清（公钥源清空，开机不再自动恢复）
 ```
 
+**兼容迁移**：`purge` 保留为兼容别名，语法不变、行为等价，仅打印迁移提示；旧脚本（含 `twrp-keys.bat`）无需修改即可继续使用，建议今后统一使用 `remove`：
+
+| 旧写法 | 等价新写法 |
+|---|---|
+| `purge all` | `remove all` |
+| `purge <指纹前缀>` | `remove <指纹前缀>` |
+| `purge all --include-local / --reboot / --dry-run` | `remove all --include-local / --reboot / --dry-run` |
+| `remove <序号|指纹前缀>` | 不变 |
+
+- 序号按 `list` 永久层编号；指纹前缀在 永久+临时+公钥源 三层合并匹配，可命中多条（旧 `remove` 只删第一条永久层匹配，已统一为全删）。
 - 默认通过本机 `~/.android/adbkey.pub` 识别"本机公钥"并保留；`all` 且无法识别本机时会拒绝执行以防误清。
 - ② 为 ABX 二进制无行结构，含目标公钥时**整体删除**（框架自动重建，永久授权不受影响）。
 - ①③ 按公钥 base64 前缀过滤后 cat 回写原文件（保留 inode/属主/权限/SELinux 上下文）。
-- ④ 只能靠重启清空；清除后务必重启手机再 `list` 校验，否则 adbd 一重启内存里的公钥会重新落盘。
-- 三个存储修改前均自动备份到 `adb_auth_backups\`。
-
-**`remove`（单条撤销）**：默认只做文件层删除，**不重启 adbd**——因为重启 adbd 会让 `system_server` 内存中的已确认公钥集合重新落盘，造成“删完又出现”。三层文件删除后会按 key_id 回读校验，任一仍存在即报错退出，不再误报成功：
-
-```bat
-python adb_auth_mgr.py remove 3                  rem 删除后只做文件层校验，不重启 adbd
-python adb_auth_mgr.py remove C6:5F:41:5A --reboot      rem 三层清除后直接重启手机，彻底清空框架内存（推荐）
-python adb_auth_mgr.py remove 3 --restart-adbd    rem 仅观察是否会被框架复活；等待设备上线后回读永久+临时层
-```
-
+- 默认**不重启 adbd**——重启 adbd 会让 ④ 内存中的已确认公钥集合重新落盘，造成“删完又出现”。三层文件删除后会按 key_id 回读校验，任一仍存在即报错退出，不再误报成功；彻底撤销用 `--reboot`。
 - `--reboot` 与 `--restart-adbd` 互斥。若移除的是当前电脑的公钥，重启后本机可能变 `unauthorized`，需改用另一台已授权电脑或 TWRP 校验。
 - 删除前备份 `adb_keys`、`adb_temp_keys.xml` 与 `/data/adb/adb_pubkey.txt`（存在时）；push 或写入失败会中止并保留备份。
 
@@ -742,13 +749,14 @@ scripts\twrp\twrp-keys.bat export twrp_keys.pub        rem 导出永久授权公
 scripts\twrp\twrp-keys.bat export t.pub --temp         rem 导出临时授权公钥
 scripts\twrp\twrp-keys.bat remove 1                    rem 按序号移除（自动备份并清理三层）
 scripts\twrp\twrp-keys.bat remove 1A:54:04:77          rem 按指纹移除
-scripts\twrp\twrp-keys.bat purge all --dry-run         rem 预览清除非本机公钥的效果
-scripts\twrp\twrp-keys.bat purge all                   rem 清除全部非本机公钥（永久+临时+公钥源）
+scripts\twrp\twrp-keys.bat remove all --dry-run        rem 预览清除非本机公钥的效果
+scripts\twrp\twrp-keys.bat remove all                  rem 清除全部非本机公钥（永久+临时+公钥源）
+rem 兼容：twrp-keys.bat 旧 purge 语法仍可用（等价 remove，仅多打印迁移提示）
 ```
 
 **与系统态 `adb_auth_mgr.py` 的差异**：TWRP 的 adb shell 即 root，无需 su；TWRP 的 adbd 不校验
 `adb_keys`，因此 `remove` 无需重启 adbd、也不存在 system_server"框架内存复活"问题，文件层删除即生效；
-`purge --reboot` 在 TWRP 中会直接重启进入系统。所有写入前仍会自动备份到 `adb_auth_backups\`。
+`remove all --reboot`（兼容别名 `purge --reboot`）在 TWRP 中会直接重启进入系统。所有写入前仍会自动备份到 `adb_auth_backups\`。
 
 ---
 

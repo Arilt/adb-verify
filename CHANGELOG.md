@@ -8,6 +8,10 @@
 
 > 本轮迭代：macOS 适配与一键工作流。
 
+### Changed
+
+- **`remove` 与 `purge` 合并为统一命令 `remove`**：原先两者底层清理动作高度重合（都是三层删除 + 文件层回读 + 默认不重启），仅在目标来源与批量能力上有差异。合并后 `remove <序号|指纹前缀>` 为单键三层移除，`remove all [--include-local]` 为批量清理（默认保留本机，`all` 且无法识别本机时拒绝执行）；指纹前缀在 永久+临时+公钥源 三层合并匹配（可命中仅存在于临时层/公钥源的记录，可命中多条——旧 `remove` 只删第一条永久层匹配，已统一为全删）；`--dry-run` 两种模式均可用；`--reboot` / `--restart-adbd` 互斥且两种模式均可选。内部收敛为 `_build_pool` / `_delete_targets` / `_post_remove_actions` 共享实现，移除无调用方的 `clean_key_everywhere`。**兼容迁移**：`purge` 保留为兼容别名，语法不变、行为等价，仅打印迁移提示，旧脚本与 `twrp-keys.bat` 无需修改。README 命令矩阵、撤销说明（3.4/4.7）与迁移对照表同步更新。
+
 ### Added
 
 - **macOS 适配（核心工具 + 日常连接/投屏）**：`adb_auth_mgr.py` 补充 macOS Android Studio 默认 SDK 路径（`~/Library/Android/sdk/platform-tools/adb`）探测与 macOS/Linux 用法示例；新增 `lib/_ensure_adb.sh`（等价 `_ensure_adb.bat`：`ADB_BIN` → 项目 `platform-tools` → `PATH` → SDK 路径 → 自动下载，自动 `chmod 755`并清除 Gatekeeper quarantine 属性）、`lib/_download_adb.sh`（curl 下载 darwin/linux platform-tools）、`scripts/tools/wifi-adb.sh`（等价 `wifi-adb.bat`：复用已有 :5555 → USB 探测 IP → connect → 授权等待 → ensure-local）、`scripts/tools/cast.sh`（等价 `cast.bat`：有线优先，缺 scrcpy 按 Y 走 `brew install scrcpy`；Windows 侧的代码页恢复与 DLL 迁移逻辑不适用于 macOS）。Windows 流程零改动；shell 文件由 `.gitattributes` 锁定 LF。README 新增 2.5 节（命令矩阵、权限限制、缩放/深色模式说明与 10 项 macOS 兼容性验证清单）。
