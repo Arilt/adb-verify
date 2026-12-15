@@ -8,11 +8,19 @@
 
 > 本轮迭代：macOS 适配与一键工作流。
 
+### Changed
+
+- **`remove` 与 `purge` 合并为统一命令 `remove`**：原先两者底层清理动作高度重合（都是三层删除 + 文件层回读 + 默认不重启），仅在目标来源与批量能力上有差异。合并后 `remove <序号|指纹前缀>` 为单键三层移除，`remove all [--include-local]` 为批量清理（默认保留本机，`all` 且无法识别本机时拒绝执行）；指纹前缀在 永久+临时+公钥源 三层合并匹配（可命中仅存在于临时层/公钥源的记录，可命中多条——旧 `remove` 只删第一条永久层匹配，已统一为全删）；`--dry-run` 两种模式均可用；`--reboot` / `--restart-adbd` 互斥且两种模式均可选。内部收敛为 `_build_pool` / `_delete_targets` / `_post_remove_actions` 共享实现，移除无调用方的 `clean_key_everywhere`。**兼容迁移**：`purge` 保留为兼容别名，语法不变、行为等价，仅打印迁移提示，旧脚本与 `twrp-keys.bat` 无需修改。README 命令矩阵、撤销说明（3.4/4.7）与迁移对照表同步更新。
+
 ### Added
 
 - **macOS 适配（核心工具 + 日常连接/投屏）**：`adb_auth_mgr.py` 补充 macOS Android Studio 默认 SDK 路径（`~/Library/Android/sdk/platform-tools/adb`）探测与 macOS/Linux 用法示例；新增 `lib/_ensure_adb.sh`（等价 `_ensure_adb.bat`：`ADB_BIN` → 项目 `platform-tools` → `PATH` → SDK 路径 → 自动下载，自动 `chmod 755`并清除 Gatekeeper quarantine 属性）、`lib/_download_adb.sh`（curl 下载 darwin/linux platform-tools）、`scripts/tools/wifi-adb.sh`（等价 `wifi-adb.bat`：复用已有 :5555 → USB 探测 IP → connect → 授权等待 → ensure-local）、`scripts/tools/cast.sh`（等价 `cast.bat`：有线优先，缺 scrcpy 按 Y 走 `brew install scrcpy`；Windows 侧的代码页恢复与 DLL 迁移逻辑不适用于 macOS）。Windows 流程零改动；shell 文件由 `.gitattributes` 锁定 LF。README 新增 2.5 节（命令矩阵、权限限制、缩放/深色模式说明与 10 项 macOS 兼容性验证清单）。
 
 - **macOS 一键工作流**：新增 `workflow.sh` 与 Finder 双击入口 `workflow.command`，把 Windows `workflow.bat` 的六阶段完整移植到 macOS/Linux：TWRP 引导、重启等待、开机兜底验收、USB `mtp,adb` 固化、先固化公钥再切模式 A 并自动恢复无线、可选 scrcpy 投屏。系统态设备自动跳过阶段 1/2/3；`WF_ADB_READY` / `WF_DEV` / `WF_KEY_ENSURED` 门控与 Windows 等价。配套新增 `lib/_twrp_common.sh`（设备选择/等待、TWRP 密码读取、解密校验、第二用户检测、辅助文件推送与重试）、`lib/_ensure_local_auth.sh`（macOS 缺 Python 3 时失败而非跳过）、`scripts/twrp/twrp-bootstrap.sh`、`scripts/system/usb-mtp-adb.sh`、`scripts/system/adb-auth-a.sh`。README 的目录树、2.1/2.2/2.5/3.1/3.13 与验证清单同步更新。
+
+### Fixed
+
+- **`remove` 删除后误报“复验通过”且公钥被框架写回**：原实现在 `setprop ctl.restart adbd` 后只固定 `sleep`，既不等待指定 serial 重新上线，也只回读 `adb_keys` 一层；设备重枚举窗口中的空读被当成“目标已删除”，于是打印 `[OK]`，随后 `list` 又看到同一指纹在永久层和临时层。修复：新增 `key_hits_in_layers()` 按 key_id 解析三层文件，`die_if_still_present()` 在任何重启前做文件层回读（三层任一仍存在即报错退出）；`remove` 默认不再主动重启 adbd（避免立刻触发 system_server 内存复活），改为显式 `--reboot`（彻底撤销，推荐）或 `--restart-adbd`（观察复活，等待设备上线后同时回读永久与临时层）。`purge` 也在重启前加入同样的三层文件层回读。删除前新增临时授权存储备份，并补齐 push/写入失败检查。README 的撤销流程与选项说明同步更新。
 
 ## [1.4.0] - 2026-12-04
 
